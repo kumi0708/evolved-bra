@@ -3,24 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
 <title>evolved-bra</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
 </head>
 <body>
+<header>
+  <svg width="38" height="32" viewBox="0 0 38 32" fill="none" stroke="#5cebd0" stroke-width="3" stroke-linecap="round">
+    <path d="M2 17 Q8 1 18 16 T36 15 M2 24 Q8 8 18 23 T36 22 M2 10 Q8 -6 18 9 T36 8"/>
+  </svg>
+  <strong>evolved<span>bra</span></strong><small>MOTION LAB</small>
+  <select id="view" aria-label="表示"><option>立体表示</option><option>硬さ解析</option></select>
+</header>
 <canvas id="gl"></canvas>
 <main id="panes">
-  <section><select aria-label="左の型"></select><table></table></section>
-  <section><select aria-label="右の型"></select><table></table></section>
+  <section><b>A</b><select aria-label="左の型"></select><table></table></section>
+  <section><b>B</b><select aria-label="右の型"></select><table></table></section>
 </main>
 <footer>
-  <select id="view" aria-label="表示"><option>立体表示</option><option>硬さ解析</option></select>
   <select id="angle" aria-label="視点"><option value="-30">斜め</option><option value="0">正面</option><option value="90">側面</option><option value="180">背面</option></select>
   <select id="move" aria-label="運動"></select>
-  <select id="speed" aria-label="速さ"><option value="0.25">×0.25</option><option value="1">×1</option><option value="0">停止</option></select>
+  <button id="play" aria-label="一時停止">Ⅱ</button>
+  <select id="speed" aria-label="速さ"><option value="0.25">×0.25</option><option value="1">×1</option></select>
   <label><input id="fix" type="checkbox"> 胴を固定</label>
   <span id="scale"></span>
-  <span id="hint">ドラッグで回転　スクロールで拡大</span>
+  <input id="phase" type="range" min="0" max="1000" value="0" aria-label="動作の位置"><span id="hint">ドラッグで回転　スクロールで拡大</span>
 </footer>
 <script type="module" src="viewer.js"></script>
 </body>
