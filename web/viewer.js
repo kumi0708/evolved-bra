@@ -1,4 +1,4 @@
-import { interval, interpolate, previewSize, volumeAt, tickAt } from './volume.js';
+import { interval, interpolate, previewSize, volumeAt, tickAt, cups, cupAt } from './volume.js';
 // export.py が書き出した立体を、2つ並べて動かす
 import { finish, knit, endCaps, skinMaterial, joinTorso, fitShoulders } from './studio.js';
 import * as THREE from 'three';
@@ -362,40 +362,29 @@ async function refresh() {
 ranges.forEach((range,i) => {
   const preset = sizes[i];
   const note = range.nextElementSibling;
-  const presets = {s:310,m:515,l:770};
-  let group;
-  for (let ml=310; ml<=770; ml+=5) {
-    if (Object.values(presets).includes(ml)) continue;
-    const label = '推定 · '+Math.floor(ml/100)*100+' mL 台';
-    if (group?.label !== label) {
-      group = document.createElement('optgroup');
-      group.label = label;
-      preset.append(group);
-    }
-    group.append(new Option(ml+' mL',ml));
-  }
-  const large = document.createElement('optgroup');
-  large.label = '拡大プレビュー（形状のみ）';
-  for (let ml=800; ml<=3000; ml+=50) large.append(new Option(ml+' mL',ml));
-  preset.firstElementChild.after(large);
+  for (const [cup] of cups) preset.add(new Option(cup+'カップ',cup));
   function update(reload=true) {
     const ml = volumeAt(+range.value);
-    const {base,other,preview} = interval(ml);
-    preset.value = other || preview ? String(ml) : base;
-    range.setAttribute('aria-valuetext', ml+' mL');
+    const {other,preview} = interval(ml);
+    const label = cupAt(ml)+'カップ目安（約'+ml.toLocaleString('ja-JP')+' mL）';
+    preset.value = cupAt(ml);
+    range.title = preset.title = label;
+    range.setAttribute('aria-valuetext',label);
     note.textContent = preview ? '拡大' : other ? '推定' : '計算値';
     note.parentElement.classList.toggle('estimated',!!(other || preview));
     if (reload) refresh();
   }
-  const initial = Number(new URLSearchParams(location.search).get('preview'));
-  if (i===1 && initial>=800 && initial<=3000 && initial%50===0) {
+  const params = new URLSearchParams(location.search);
+  const requested = cups.find(([letter]) => letter === params.get('cup'));
+  const initial = requested?.[2] ?? Number(params.get('preview'));
+  if (i===1 && (requested || (initial>=800 && initial<=3000 && initial%50===0))) {
     range.value = tickAt(initial);
     picks[0].value = picks[1].value;
   }
   update(false);
   range.oninput = () => update();
   preset.onchange = () => {
-    range.value = tickAt(presets[preset.value] ?? +preset.value);
+    range.value = tickAt(cups.find(([letter]) => letter===preset.value)[2]);
     update();
   };
 });
