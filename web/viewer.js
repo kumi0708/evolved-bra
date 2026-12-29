@@ -184,6 +184,13 @@ class Figure {
     add(THREE.LineSegments, this.cloth, rear, nearer(line({ color: color(c.strap_mpa), opacity: .32 })));
     add(THREE.LineSegments, this.cloth, front, nearer(line({ color: color(c.strap_mpa), opacity: .8 })));
   }
+  dispose() {
+    this.g.children.forEach(mesh => {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    });
+    this.scene.children.forEach(light => light.shadow?.dispose());
+  }
   render(studio) {
     this.scene.fog = studio ? null : this.fog;
     for (const mesh of this.g.children) mesh.visible = this.surfaces.includes(mesh) === studio;
@@ -274,7 +281,11 @@ function catalog(size) {
 }
 function load(size, name) {
   const key = `${directories[size]}/${name}`;
-  if (!cache.has(key)) {
+  if (cache.has(key)) {
+    const found = cache.get(key);
+    cache.delete(key);
+    cache.set(key,found);
+  } else {
     const data = Promise.all([json(key+'.json'),fetch(key+'.bin').then(r => r.arrayBuffer())]);
     cache.set(key, data.then(([c,b]) => {
       if (b.byteLength !== 6*c.frames*c.nodes) throw new Error(key);
@@ -311,6 +322,12 @@ async function refresh() {
     const next = await Promise.all(picks.map((p,i) => both.length ? load(selected[i],`${p.value}-${move.value}`) : null));
     if (request !== revision) return;
     show.splice(0,2,...next);
+    // 表示中の2体と直近の2体だけ保持し、運動を切り替えたときのGPUメモリを抑える。
+    while (cache.size > 4) {
+      const [key, data] = cache.entries().next().value;
+      cache.delete(key);
+      data.then(figure => figure.dispose(), () => {});
+    }
     status.forEach(o => o.textContent = '');
   } catch (error) {
     if (request !== revision) return;
@@ -347,7 +364,12 @@ renderer.setAnimationLoop(now => {
   if (renderer.domElement.width !== Math.round(W * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(H * renderer.getPixelRatio())) renderer.setSize(W, H, false);
   const stacked = matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
   const width = stacked ? W - 108 : W / 2, height = stacked ? H / 2 : H;
-  orbit.update(); cam.aspect = width / height; cam.fov = cam.aspect < .8 ? 2 * Math.atan(Math.tan(14 * rad) * .8 / cam.aspect) / rad : 28; cam.updateProjectionMatrix();
+  orbit.update();
+  cam.aspect = width / height;
+  // ジャンプは上下移動が約32 cm。胴固定のときだけ通常の倍率に戻す。
+  const framing = move.value === 'jump' && !$('#fix').checked ? 1.5 : 1;
+  cam.fov = 2 * Math.atan(Math.tan(14 * rad) * Math.max(framing, .8 / cam.aspect)) / rad;
+  cam.updateProjectionMatrix();
   show.forEach((f, i) => {
     const x = stacked ? 0 : i * width, y = stacked ? (1-i) * height : 0;
     renderer.setViewport(x, y, width, height);

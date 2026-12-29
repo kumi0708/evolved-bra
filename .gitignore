@@ -4,7 +4,7 @@ cache/
 runs/
 results/last_export.json
 makehuman/
-# 作り直せる立体（各サイズの走る動きだけを見本として入れてある）
+# 作り直せる立体（大は記事の6運動、小と中は走行を同梱）
 web/data/*
 !web/data/body.json
 !web/data/info.json
@@ -14,6 +14,16 @@ web/data/moves/*
 !web/data/moves/index.json
 !web/data/moves/*-run.json
 !web/data/moves/*-run.bin
+!web/data/moves/*-walk.json
+!web/data/moves/*-walk.bin
+!web/data/moves/*-up.json
+!web/data/moves/*-up.bin
+!web/data/moves/*-down.json
+!web/data/moves/*-down.bin
+!web/data/moves/*-fast.json
+!web/data/moves/*-fast.bin
+!web/data/moves/*-jump.json
+!web/data/moves/*-jump.bin
 !web/data/[sm]/
 web/data/[sm]/*
 !web/data/[sm]/moves/
