@@ -1,5 +1,5 @@
 // export.py が書き出した立体を、2つ並べて動かす
-import { finish, knit, endCaps } from './studio.js';
+import { finish, knit, endCaps, skinMaterial, joinTorso, fitShoulders } from './studio.js';
 import * as THREE from 'three';
 import { OrbitControls } from './OrbitControls.js';
 import { torso } from './torso.js';
@@ -85,8 +85,10 @@ function strapFaces(paths) {
     const a = paths[k - 1], b = paths[k];
     let i = 0, j = 0;
     while (i + 1 < a.length || j + 1 < b.length) {
-      faces.push(a[i], b[j]);
-      faces.push((i + 1) * (b.length - 1) <= (j + 1) * (a.length - 1) ? a[++i] : b[++j]);
+      const left = a[i], right = b[j];
+      const next = (i + 1) * (b.length - 1) <= (j + 1) * (a.length - 1) ? a[++i] : b[++j];
+      // 背面では複数の列が同じ固定点に集まる。面積ゼロの面は縁判定を壊す。
+      if (left !== right && next !== left && next !== right) faces.push(left, right, next);
     }
   }
   return faces.map(v => v - NS);
@@ -103,6 +105,13 @@ weave.minFilter = THREE.LinearMipmapLinearFilter;
 weave.magFilter = THREE.LinearFilter;
 weave.needsUpdate = true;
 
+const inner = [];
+for (let i=0; i<skinF.length; i+=4) {
+  const quad = skinF.slice(i,i+4);
+  if (quad.every(v => body.show[v] > .97)) inner.push(...quad);
+}
+const joined = joinTorso(body.base, body.shape, tris(body.quads), tris(inner));
+
 class Figure {
   constructor(c, d, name) {
     this.c = c; this.d = d;
@@ -117,32 +126,51 @@ class Figure {
     add(THREE.Mesh, this.body, tris(joint.filter((_, i) => joint.slice(i - i % 4, i - i % 4 + 4).every(v => body.tone[v] > .1))), shift(face({ colorWrite: false }), -.05));
     add(THREE.LineSegments, this.body, body.lines, line({ vertexColors: true, depthWrite: false }), toned('#33404b', body.tone));
     this.surfaces = [];
-    this.scene.add(new THREE.HemisphereLight(0xd9e6ff, 0x8f869e, .85));
-    for (const [x,y,z,power,tint] of [[-3,4,2,3.1,0xfff4ee],[3,1,-3,5,0xb3dfff],[-2,1,-3,3,0xe2caff],[2,1,3,.48,0xe4efff]]) {
+    this.scene.add(new THREE.HemisphereLight(0xfff5ef, 0xd8b3ad, 1.05));
+    for (const [x,y,z,power,tint] of [[-3,4,2,2.35,0xfff4ee],[3,1,-3,2.6,0xc9e2ff],[-2,1,-3,1.7,0xffdfc3],[2,1,3,.64,0xe4efff]]) {
       const lamp = new THREE.DirectionalLight(tint, power);
       lamp.position.set(x,y,z);
+      if (x === -3) {
+        lamp.castShadow = true;
+        Object.assign(lamp.shadow.camera, {left:-.36,right:.36,top:.36,bottom:-.36,near:4,far:7});
+        lamp.shadow.camera.updateProjectionMatrix();
+        lamp.shadow.mapSize.set(1024,1024);
+        lamp.shadow.normalBias = .002;
+        lamp.shadow.bias = -.0003;
+        lamp.shadow.radius = 3;
+        lamp.shadow.intensity = .56;
+      }
       this.scene.add(lamp);
     }
     const surface = (pos, idx, mat) => this.surfaces.push(add(THREE.Mesh, pos, idx, mat));
-    const porcelain = new THREE.MeshStandardMaterial({color: 0x454854, roughness: .47, metalness: .24, side: THREE.DoubleSide});
-    surface(this.body, tris(body.quads), porcelain);
-    surface(this.skin, tris(skinF), porcelain);
-    this.caps = add(THREE.Mesh, this.body, endCaps(this.surfaces[0].geometry, body.base), porcelain);
+    const porcelain = new THREE.MeshStandardMaterial({color: 0x454854, roughness: .68, side: THREE.DoubleSide});
+    const skin = c.quad ? skinMaterial() : porcelain;
+    this.joined = attr(body.n+NS);
+    surface(this.joined, joined.faces, skin);
+    this.surfaces[0].receiveShadow = true;
+    this.surfaces[0].castShadow = true;
+    this.surfaces[0].geometry.setAttribute('rest', new THREE.Float32BufferAttribute(joined.rest,3));
+    this.caps = add(THREE.Mesh, this.joined, endCaps(this.surfaces[0].geometry, body.base), porcelain);
     this.surfaces.push(this.caps);
     if (!c.quad) return;
     this.cloth = attr(c.nodes - NS);
     const next = new Map(c.chain), ends = new Set(c.chain.map(e => e[1]));
     this.straps = c.chain.filter(e => !ends.has(e[0])).map(([v]) => { const p = [v]; while (next.has(p.at(-1))) p.push(next.get(p.at(-1))); return p; });
     this.fit();
+    this.drape = fitShoulders(body.base, body.move, this.straps, NS);
     const fabric = knit(nearer(new THREE.MeshPhysicalMaterial({
       color: name.includes('evolved') ? 0x00c4a7 : 0x9271f7,
-      map: weave, sheen: .65, sheenColor: 0x9995af, roughness: .78, side: THREE.DoubleSide
+      map: weave, sheen: .38, sheenColor: 0x9995af, roughness: .69, side: THREE.DoubleSide
     })));
     surface(this.cloth, [...tris(c.quad.map(v => v - NS)), ...strapFaces(this.straps)], fabric);
-    const uv = [];
+    this.surfaces.at(-1).castShadow = true;
+    this.surfaces.at(-1).receiveShadow = true;
+    const uv = [], rest = [];
     for (let v = NS; v < c.nodes; v++) {
+      rest.push(this.at0(v,0), this.at0(v,1), this.at0(v,2));
       uv.push(Math.atan2(this.at0(v,0),this.at0(v,2)) * 45, this.at0(v,1) * 330);
     }
+    this.surfaces.at(-1).geometry.setAttribute('rest', new THREE.Float32BufferAttribute(rest,3));
     this.surfaces.at(-1).geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
     const group = {};
     c.mpa.forEach((v, e) => (group[color(v)] ??= []).push(...c.quad.slice(e * 4, e * 4 + 4).map(i => i - NS)));
@@ -170,10 +198,22 @@ class Figure {
         dst[i] = .205;
       }
       for (const [v,a,b,c,d,u,w,x,y] of body.link) {
-        for (let k = 0; k < 3; k++) dst[3*v+k] = u*src[3*a+k]+w*src[3*b+k]+x*src[3*c+k]+y*src[3*d+k];
+        // 計算領域の端では腕・肩のポーズを保ち、中央だけ格子に追従させる。
+        const weight = Math.min(1, 2*(u*body.show[a]+w*body.show[b]+x*body.show[c]+y*body.show[d]));
+        for (let k = 0; k < 3; k++) {
+          const point = u*src[3*a+k]+w*src[3*b+k]+x*src[3*c+k]+y*src[3*d+k];
+          dst[3*v+k] += weight*(point-dst[3*v+k]);
+        }
       }
+      this.joined.array.set(dst);
+      this.joined.array.set(src,dst.length);
+      this.joined.needsUpdate = true;
       this.filters ??= this.surfaces.filter(m => m !== this.caps).map(m => finish(m.geometry, m.geometry.attributes.position === this.cloth));
-      for (const filter of this.filters) filter();
+      this.filters[0]();
+      if (this.cloth) {
+        this.drape(this.joined.array,this.cloth.array);
+        this.filters[1]();
+      }
       this.caps.geometry.computeVertexNormals();
     }
     renderer.render(this.scene, cam);
@@ -210,6 +250,8 @@ class Figure {
 }
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, alpha: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(BG, 0); renderer.setScissorTest(true);
 const cam = new THREE.PerspectiveCamera(28, 1, .05, 10); cam.position.set(-.57, .09, 1.12);
 const orbit = new OrbitControls(cam, $('#gl')); orbit.enablePan = false; orbit.minDistance = .5; orbit.maxDistance = 3; orbit.target.set(0, .012, .02);
