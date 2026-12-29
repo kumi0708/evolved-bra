@@ -76,10 +76,36 @@ const toned = (hex, tone) => { const c = new THREE.Color(hex).toArray(); return 
 // 奥行きだけ手前にして描く（画面での位置は変わらない）。布が、体の面に数 mm 入っても欠けないように
 const shift = (m, k) => { m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>\nmvPosition.xyz *= 1. - (${k.toFixed(3)}) / length(mvPosition.xyz); gl_Position = projectionMatrix * mvPosition;`); }; m.customProgramCacheKey = () => String(k); return m; }, nearer = m => shift(m, .035);
 
+// 点数の異なる肩ひもの列も、長さ方向の比率でつなぐ
+function strapFaces(paths) {
+  const faces = [];
+  for (let k = 1; k < paths.length; k++) {
+    if (k === paths.length / 2) continue;
+    const a = paths[k - 1], b = paths[k];
+    let i = 0, j = 0;
+    while (i + 1 < a.length || j + 1 < b.length) {
+      faces.push(a[i], b[j]);
+      faces.push((i + 1) * (b.length - 1) <= (j + 1) * (a.length - 1) ? a[++i] : b[++j]);
+    }
+  }
+  return faces.map(v => v - NS);
+}
+
+// 織り目を固定したまま生地と一緒に伸縮させる
+const weave = new THREE.DataTexture(new Uint8Array([
+  255,255,255,255, 175,175,175,255,
+  175,175,175,255, 255,255,255,255
+]), 2, 2);
+weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+weave.generateMipmaps = true;
+weave.minFilter = THREE.LinearMipmapLinearFilter;
+weave.magFilter = THREE.LinearFilter;
+weave.needsUpdate = true;
+
 class Figure {
-  constructor(c, d) {
+  constructor(c, d, name) {
     this.c = c; this.d = d;
-    this.scene = new THREE.Scene(); this.scene.fog = new THREE.Fog(BG, 1.05, 1.75);
+    this.scene = new THREE.Scene(); this.fog = new THREE.Fog(BG, 1.05, 1.75);
     this.g = new THREE.Group(); this.scene.add(this.g);
     const attr = n => new THREE.BufferAttribute(new Float32Array(n * 3), 3);
     const add = (kind, pos, idx, mat, col) => { const g = new THREE.BufferGeometry().setAttribute('position', pos); g.setIndex(idx); if (col) g.setAttribute('color', col); const o = new kind(g, mat); o.frustumCulled = false; this.g.add(o); return o; };
@@ -89,11 +115,32 @@ class Figure {
     add(THREE.Mesh, this.body, tris(solid), face({ color: BG }));
     add(THREE.Mesh, this.body, tris(joint.filter((_, i) => joint.slice(i - i % 4, i - i % 4 + 4).every(v => body.tone[v] > .1))), shift(face({ colorWrite: false }), -.05));
     add(THREE.LineSegments, this.body, body.lines, line({ vertexColors: true, depthWrite: false }), toned('#33404b', body.tone));
+    this.surfaces = [];
+    this.scene.add(new THREE.HemisphereLight(0xfffaff, 0xb0a2aa, 1.25));
+    for (const [x,y,z,power,tint] of [[-3,4,3,2.3,0xfff1df],[3,1,-2,3,0xbce6ff],[2,1,3,.65,0xe4efff]]) {
+      const lamp = new THREE.DirectionalLight(tint, power);
+      lamp.position.set(x,y,z);
+      this.scene.add(lamp);
+    }
+    const surface = (pos, idx, mat) => this.surfaces.push(add(THREE.Mesh, pos, idx, mat));
+    const porcelain = new THREE.MeshStandardMaterial({color: 0xd5c9bc, roughness: .68, side: THREE.DoubleSide});
+    surface(this.body, tris(body.quads), porcelain);
+    surface(this.skin, tris(skinF), porcelain);
     if (!c.quad) return;
     this.cloth = attr(c.nodes - NS);
     const next = new Map(c.chain), ends = new Set(c.chain.map(e => e[1]));
     this.straps = c.chain.filter(e => !ends.has(e[0])).map(([v]) => { const p = [v]; while (next.has(p.at(-1))) p.push(next.get(p.at(-1))); return p; });
     this.fit();
+    const fabric = nearer(new THREE.MeshStandardMaterial({
+      color: name.includes('evolved') ? 0x147e80 : 0x444b76,
+      map: weave, roughness: .83, side: THREE.DoubleSide
+    }));
+    surface(this.cloth, [...tris(c.quad.map(v => v - NS)), ...strapFaces(this.straps)], fabric);
+    const uv = [];
+    for (let v = NS; v < c.nodes; v++) {
+      uv.push(Math.atan2(this.at0(v,0),this.at0(v,2)) * 45, this.at0(v,1) * 330);
+    }
+    this.surfaces.at(-1).geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
     const group = {};
     c.mpa.forEach((v, e) => (group[color(v)] ??= []).push(...c.quad.slice(e * 4, e * 4 + 4).map(i => i - NS)));
     for (const [k, q] of Object.entries(group)) {
@@ -105,6 +152,26 @@ class Figure {
     for (const p of this.straps) { const y = p.map(v => this.at0(v, 1)), top = y.indexOf(Math.max(...y)); for (let i = 1; i < p.length; i++) (i <= top ? front : rear).push(p[i - 1] - NS, p[i] - NS); }
     add(THREE.LineSegments, this.cloth, rear, nearer(line({ color: color(c.strap_mpa), opacity: .32 })));
     add(THREE.LineSegments, this.cloth, front, nearer(line({ color: color(c.strap_mpa), opacity: .8 })));
+  }
+  render(studio) {
+    this.scene.fog = studio ? null : this.fog;
+    for (const mesh of this.g.children) mesh.visible = this.surfaces.includes(mesh) === studio;
+    if (studio) {
+      const dst = this.body.array, src = this.skin.array;
+      // 頭部が省略されたモデルの首の切り口を整える
+      for (let i = 1; i < dst.length; i += 3) {
+        if (dst[i] <= .205) continue;
+        const scale = Math.max(0, 1 - (dst[i] - .205) / .025);
+        dst[i - 1] *= scale;
+        dst[i + 1] *= scale;
+        dst[i] = .205;
+      }
+      for (const [v,a,b,c,d,u,w,x,y] of body.link) {
+        for (let k = 0; k < 3; k++) dst[3*v+k] = u*src[3*a+k]+w*src[3*b+k]+x*src[3*c+k]+y*src[3*d+k];
+      }
+      for (const mesh of this.surfaces) mesh.geometry.computeVertexNormals();
+    }
+    renderer.render(this.scene, cam);
   }
   at0(v, k) { return LO + SC * this.d[v * 3 + k]; }
   // 皮膚の見た目の寄せに布もついて行く。背中の布は、見た目の背中の面のすぐ外まで出す
@@ -137,12 +204,19 @@ class Figure {
   }
 }
 
-const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(BG); renderer.setScissorTest(true);
-const cam = new THREE.PerspectiveCamera(28, 1, .05, 10); cam.position.set(-.62, .12, 1.15);
-const orbit = new OrbitControls(cam, $('#gl')); orbit.enablePan = false; orbit.minDistance = .5; orbit.maxDistance = 3; orbit.target.set(0, -.02, .02);
+const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(BG, 0); renderer.setScissorTest(true);
+const cam = new THREE.PerspectiveCamera(28, 1, .05, 10); cam.position.set(-.88, .12, 1.55);
+const orbit = new OrbitControls(cam, $('#gl')); orbit.enablePan = false; orbit.minDistance = .5; orbit.maxDistance = 3; orbit.target.set(0, .015, .02);
 
-const cache = {}, load = n => cache[n] ??= Promise.all([json(`data/moves/${n}.json`), fetch(`data/moves/${n}.bin`).then(r => r.arrayBuffer())]).then(([c, b]) => new Figure(c, new Uint16Array(b)));
+$('#angle').onchange = e => {
+  const a = +e.target.value * rad, distance = orbit.getDistance();
+  cam.position.set(Math.sin(a), .06, Math.cos(a)).setLength(distance).add(orbit.target);
+  orbit.update();
+};
+$('#view').onchange = () => document.body.classList.toggle('analysis', !!$('#view').selectedIndex);
+
+const cache = {}, load = n => cache[n] ??= Promise.all([json(`data/moves/${n}.json`), fetch(`data/moves/${n}.bin`).then(r => r.arrayBuffer())]).then(([c, b]) => new Figure(c, new Uint16Array(b), n));
 const types = [...new Set(index.map(n => n.split('-')[0]))], names = Object.fromEntries(TYPES), order = TYPES.map(t => t[0]);
 types.sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
 const picks = [...document.querySelectorAll('#panes select')], move = $('#move'), show = [null, null];
@@ -169,7 +243,7 @@ renderer.setAnimationLoop(now => {
   orbit.update(); cam.aspect = W / 2 / H; cam.fov = cam.aspect < .8 ? 2 * Math.atan(Math.tan(14 * rad) * .8 / cam.aspect) / rad : 28; cam.updateProjectionMatrix();
   show.forEach((f, i) => {
     renderer.setViewport(i * W / 2, 0, W / 2, H); renderer.setScissor(i * W / 2, 0, W / 2, H);
-    if (f) { f.at(t, $('#fix').checked, move.value); renderer.render(f.scene, cam); } else renderer.clear();
+    if (f) { f.at(t, $('#fix').checked, move.value); f.render(!$('#view').selectedIndex); } else renderer.clear();
   });
 });
 document.body.dataset.ready = '1';

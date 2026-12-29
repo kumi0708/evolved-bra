@@ -14,10 +14,13 @@
   <section><select aria-label="右の型"></select><table></table></section>
 </main>
 <footer>
+  <select id="view" aria-label="表示"><option>立体表示</option><option>硬さ解析</option></select>
+  <select id="angle" aria-label="視点"><option value="-30">斜め</option><option value="0">正面</option><option value="90">側面</option><option value="180">背面</option></select>
   <select id="move" aria-label="運動"></select>
   <select id="speed" aria-label="速さ"><option value="0.25">×0.25</option><option value="1">×1</option><option value="0">停止</option></select>
   <label><input id="fix" type="checkbox"> 胴を固定</label>
   <span id="scale"></span>
+  <span id="hint">ドラッグで回転　スクロールで拡大</span>
 </footer>
 <script type="module" src="viewer.js"></script>
 </body>
