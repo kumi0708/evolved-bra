@@ -1,4 +1,5 @@
 // export.py が書き出した立体を、2つ並べて動かす
+import { finish, knit, endCaps } from './studio.js';
 import * as THREE from 'three';
 import { OrbitControls } from './OrbitControls.js';
 import { torso } from './torso.js';
@@ -116,25 +117,27 @@ class Figure {
     add(THREE.Mesh, this.body, tris(joint.filter((_, i) => joint.slice(i - i % 4, i - i % 4 + 4).every(v => body.tone[v] > .1))), shift(face({ colorWrite: false }), -.05));
     add(THREE.LineSegments, this.body, body.lines, line({ vertexColors: true, depthWrite: false }), toned('#33404b', body.tone));
     this.surfaces = [];
-    this.scene.add(new THREE.HemisphereLight(0xfffaff, 0xb0a2aa, 1.25));
-    for (const [x,y,z,power,tint] of [[-3,4,3,2.3,0xfff1df],[3,1,-2,3,0xbce6ff],[2,1,3,.65,0xe4efff]]) {
+    this.scene.add(new THREE.HemisphereLight(0xd9e6ff, 0x8f869e, .85));
+    for (const [x,y,z,power,tint] of [[-3,4,2,3.1,0xfff4ee],[3,1,-3,5,0xb3dfff],[-2,1,-3,3,0xe2caff],[2,1,3,.48,0xe4efff]]) {
       const lamp = new THREE.DirectionalLight(tint, power);
       lamp.position.set(x,y,z);
       this.scene.add(lamp);
     }
     const surface = (pos, idx, mat) => this.surfaces.push(add(THREE.Mesh, pos, idx, mat));
-    const porcelain = new THREE.MeshStandardMaterial({color: 0xd5c9bc, roughness: .68, side: THREE.DoubleSide});
+    const porcelain = new THREE.MeshStandardMaterial({color: 0x454854, roughness: .47, metalness: .24, side: THREE.DoubleSide});
     surface(this.body, tris(body.quads), porcelain);
     surface(this.skin, tris(skinF), porcelain);
+    this.caps = add(THREE.Mesh, this.body, endCaps(this.surfaces[0].geometry, body.base), porcelain);
+    this.surfaces.push(this.caps);
     if (!c.quad) return;
     this.cloth = attr(c.nodes - NS);
     const next = new Map(c.chain), ends = new Set(c.chain.map(e => e[1]));
     this.straps = c.chain.filter(e => !ends.has(e[0])).map(([v]) => { const p = [v]; while (next.has(p.at(-1))) p.push(next.get(p.at(-1))); return p; });
     this.fit();
-    const fabric = nearer(new THREE.MeshStandardMaterial({
-      color: name.includes('evolved') ? 0x147e80 : 0x444b76,
-      map: weave, roughness: .83, side: THREE.DoubleSide
-    }));
+    const fabric = knit(nearer(new THREE.MeshPhysicalMaterial({
+      color: name.includes('evolved') ? 0x00c4a7 : 0x9271f7,
+      map: weave, sheen: .65, sheenColor: 0x9995af, roughness: .78, side: THREE.DoubleSide
+    })));
     surface(this.cloth, [...tris(c.quad.map(v => v - NS)), ...strapFaces(this.straps)], fabric);
     const uv = [];
     for (let v = NS; v < c.nodes; v++) {
@@ -169,7 +172,9 @@ class Figure {
       for (const [v,a,b,c,d,u,w,x,y] of body.link) {
         for (let k = 0; k < 3; k++) dst[3*v+k] = u*src[3*a+k]+w*src[3*b+k]+x*src[3*c+k]+y*src[3*d+k];
       }
-      for (const mesh of this.surfaces) mesh.geometry.computeVertexNormals();
+      this.filters ??= this.surfaces.filter(m => m !== this.caps).map(m => finish(m.geometry, m.geometry.attributes.position === this.cloth));
+      for (const filter of this.filters) filter();
+      this.caps.geometry.computeVertexNormals();
     }
     renderer.render(this.scene, cam);
   }
@@ -206,8 +211,8 @@ class Figure {
 
 const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(BG, 0); renderer.setScissorTest(true);
-const cam = new THREE.PerspectiveCamera(28, 1, .05, 10); cam.position.set(-.88, .12, 1.55);
-const orbit = new OrbitControls(cam, $('#gl')); orbit.enablePan = false; orbit.minDistance = .5; orbit.maxDistance = 3; orbit.target.set(0, .015, .02);
+const cam = new THREE.PerspectiveCamera(28, 1, .05, 10); cam.position.set(-.57, .09, 1.12);
+const orbit = new OrbitControls(cam, $('#gl')); orbit.enablePan = false; orbit.minDistance = .5; orbit.maxDistance = 3; orbit.target.set(0, .012, .02);
 
 $('#angle').onchange = e => {
   const a = +e.target.value * rad, distance = orbit.getDistance();
@@ -228,6 +233,7 @@ async function refresh() {
   move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
   await Promise.all(picks.map(async (p, i) => {
     show[i] = both.length ? await load(`${p.value}-${move.value}`) : null;
+    p.parentElement.dataset.type = p.value;
     const c = show[i]?.c, row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
     p.parentElement.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
       : row('先端の揺れ（左右・上下・前後）', [0, 1, 2].map(k => ((c.mm[0][k] + c.mm[1][k]) / 2).toFixed(0)).join('・') + ' mm');
@@ -235,14 +241,28 @@ async function refresh() {
 }
 move.onchange = refresh; await refresh();
 
-let t = 0, last = performance.now();
+let t = 0, last = performance.now(), playing = true;
+const play = $('#play'), phase = $('#phase');
+function playback(on) {
+  playing = on;
+  play.textContent = on ? 'Ⅱ' : '▶';
+  play.setAttribute('aria-label', on ? '一時停止' : '再生');
+}
+play.onclick = () => playback(!playing);
+phase.oninput = () => { playback(false); t = +phase.value / 1000; };
 renderer.setAnimationLoop(now => {
-  const W = innerWidth, H = innerHeight, c = show[0]?.c ?? show[1]?.c;
-  t = (t + Math.min((now - last) / 1000, .1) * +$('#speed').value / (c?.period ?? 1)) % 1; last = now;
+  const W = innerWidth, H = $('#gl').clientHeight, c = show[0]?.c ?? show[1]?.c;
+  if (playing) t = (t + Math.min((now - last) / 1000, .1) * +$('#speed').value / (c?.period ?? 1)) % 1;
+  last = now;
+  if (playing) phase.value = t * 1000;
   if (renderer.domElement.width !== Math.round(W * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(H * renderer.getPixelRatio())) renderer.setSize(W, H, false);
-  orbit.update(); cam.aspect = W / 2 / H; cam.fov = cam.aspect < .8 ? 2 * Math.atan(Math.tan(14 * rad) * .8 / cam.aspect) / rad : 28; cam.updateProjectionMatrix();
+  const stacked = matchMedia('(max-width: 600px) and (orientation: portrait)').matches;
+  const width = stacked ? W - 108 : W / 2, height = stacked ? H / 2 : H;
+  orbit.update(); cam.aspect = width / height; cam.fov = cam.aspect < .8 ? 2 * Math.atan(Math.tan(14 * rad) * .8 / cam.aspect) / rad : 28; cam.updateProjectionMatrix();
   show.forEach((f, i) => {
-    renderer.setViewport(i * W / 2, 0, W / 2, H); renderer.setScissor(i * W / 2, 0, W / 2, H);
+    const x = stacked ? 0 : i * width, y = stacked ? (1-i) * height : 0;
+    renderer.setViewport(x, y, width, height);
+    renderer.setScissor(x, y, width, height);
     if (f) { f.at(t, $('#fix').checked, move.value); f.render(!$('#view').selectedIndex); } else renderer.clear();
   });
 });
