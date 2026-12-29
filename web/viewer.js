@@ -1,3 +1,4 @@
+import { interval, interpolate } from './volume.js';
 // export.py が書き出した立体を、2つ並べて動かす
 import { finish, knit, endCaps, skinMaterial, joinTorso, fitShoulders } from './studio.js';
 import * as THREE from 'three';
@@ -300,13 +301,14 @@ function load(size, name) {
 const types = [...new Set(index.map(n => n.split('-')[0]))], names = Object.fromEntries(TYPES), order = TYPES.map(t => t[0]);
 types.sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
 const sizes = [...document.querySelectorAll('.size')];
+const ranges = [...document.querySelectorAll('.volume-range')];
 const picks = [...document.querySelectorAll('.design')], move = $('#move'), show = [null, null];
 picks.forEach((s, i) => { s.append(...types.map(t => new Option(names[t] ?? t, t))); s.value = [['sports_standard', 'sports_evolved'][i], types[i], types[0]].find(t => types.includes(t)); s.onchange = refresh; });
 const pct = v => (v > 0 ? '−' : '+') + Math.abs(v).toFixed(0) + '%';
 let revision = 0;
 async function refresh() {
   const request = ++revision;
-  const selected = sizes.map(s => s.value);
+  const selected = ranges.map(r => interval(+r.value));
   const old = move.value;
   const status = [...document.querySelectorAll('output')];
   document.body.dataset.ready = '0';
@@ -314,12 +316,24 @@ async function refresh() {
   document.querySelectorAll('#panes table').forEach(table => table.replaceChildren());
   status.forEach(o => o.textContent = '読み込み中…');
   try {
-    const lists = await Promise.all(selected.map(catalog));
+    const lists = await Promise.all(selected.map(async ({base,other}) => {
+      const first = await catalog(base);
+      if (!other) return first;
+      const second = await catalog(other);
+      return first.filter(key => key.endsWith('-run') && second.includes(key));
+    }));
     if (request !== revision) return;
     const both = MOVES.filter(([m]) => picks.every((p,i) => lists[i].includes(`${p.value}-${m}`)));
     move.replaceChildren(...both.map(m => new Option(m[1], m[0])));
     move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
-    const next = await Promise.all(picks.map((p,i) => both.length ? load(selected[i],`${p.value}-${move.value}`) : null));
+    const next = await Promise.all(picks.map(async (p,i) => {
+      if (!both.length) return null;
+      const {base,other,weight} = selected[i];
+      const name = `${p.value}-${move.value}`;
+      if (!other) return load(base,name);
+      const [a,b] = await Promise.all([load(base,name),load(other,name)]);
+      return interpolate(a,b,weight,NS);
+    }));
     if (request !== revision) return;
     show.splice(0,2,...next);
     // 表示中の2体と直近の2体だけ保持し、運動を切り替えたときのGPUメモリを抑える。
@@ -344,7 +358,36 @@ async function refresh() {
   });
   document.body.dataset.ready = '1';
 }
-sizes.forEach(s => s.onchange = refresh);
+ranges.forEach((range,i) => {
+  const preset = sizes[i];
+  const note = range.nextElementSibling;
+  const presets = {s:310,m:515,l:770};
+  let group;
+  for (let ml=310; ml<=770; ml+=5) {
+    if (Object.values(presets).includes(ml)) continue;
+    const label = '推定 · '+Math.floor(ml/100)*100+' mL 台';
+    if (group?.label !== label) {
+      group = document.createElement('optgroup');
+      group.label = label;
+      preset.append(group);
+    }
+    group.append(new Option(ml+' mL',ml));
+  }
+  function update() {
+    const ml = +range.value;
+    const {base,other} = interval(ml);
+    preset.value = other ? String(ml) : base;
+    range.setAttribute('aria-valuetext', ml+' mL');
+    note.textContent = other ? '推定' : '計算値';
+    note.parentElement.classList.toggle('estimated',!!other);
+    refresh();
+  }
+  range.oninput = update;
+  preset.onchange = () => {
+    range.value = presets[preset.value] ?? preset.value;
+    update();
+  };
+});
 move.onchange = refresh; await refresh();
 
 let t = 0, last = performance.now(), playing = true;
@@ -369,7 +412,8 @@ renderer.setAnimationLoop(now => {
   // ジャンプは上下移動が約32 cm。胴固定のときだけ通常の倍率に戻す。
   const framing = move.value === 'jump' && !$('#fix').checked ? 1.5 : 1;
   cam.fov = 2 * Math.atan(Math.tan(14 * rad) * Math.max(framing, .8 / cam.aspect)) / rad;
-  cam.updateProjectionMatrix();
+  // 操作欄の下に肩が収まるよう、各パネルの上に余白を取る。
+  cam.setViewOffset(width, height, 0, -Math.min(32,height*.095), width, height);
   show.forEach((f, i) => {
     const x = stacked ? 0 : i * width, y = stacked ? (1-i) * height : 0;
     renderer.setViewport(x, y, width, height);
