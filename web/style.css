@@ -18,9 +18,14 @@ section[data-type$=standard] {--accent:#b59aff}
 section[data-type$=evolved] {--accent:var(--mint)}
 section+section {border-left:1px solid var(--line)}
 b {display:inline-grid;place-items:center; background:var(--accent);color:#13141c;border-radius:6px;width:26px;height:26px;font:bold 14px Arial}
-section select {pointer-events:auto; background:#141722cc;border:none; font-weight:600;margin-left:9px;max-width:calc(100% - 38px)}
+.choices {display:flex;align-items:center;gap:8px}
+.choices b,.size {flex:none}
+section select {pointer-events:auto; background:#141722ee;border:none; font-weight:600;min-width:0}
+.size {color:var(--accent);box-shadow:inset 0 0 0 1px #ffffff30}
+output:not(:empty) {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:9px 14px;background:#13161eed;border-radius:8px;white-space:nowrap}
+
 option {background:#191c25}
-table {position:absolute; top:100%; left:0; width:100%; height:var(--stats); display:grid; align-items:center; border:solid var(--line);border-width:1px 0 1px 0;background:#13161e}
+#panes table {position:absolute; top:100%; left:0; width:100%; height:var(--stats); display:grid; align-items:center; border:solid var(--line);border-width:1px 0 1px 0;background:#13161e}
 section+section table {border-left-width:1px}
 tbody {display:flex; justify-content:space-evenly}
 tr {display:flex;flex-direction:column;gap:5px}
@@ -44,7 +49,8 @@ input {accent-color:var(--mint);cursor:pointer}
   footer {flex-wrap:wrap;justify-content:center;align-content:center;row-gap:14px}
   select {padding:7px 5px;font-size:12px}
   section{padding:9px 4px}
-  section select{margin-left:3px;max-width:calc(100% - 25px);font-size:11px}
+  .choices{gap:4px}
+  section select{font-size:11px}
   b{width:20px;height:22px;font-size:12px}
   tbody{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 0;padding:0 8px}
   tr:only-child{grid-column:span 2}
@@ -61,11 +67,12 @@ input {accent-color:var(--mint);cursor:pointer}
   #gl{background-size:100% 50%;background-position:-50px 0}
   section{padding:6px 10px}
   section+section{border-left:0;border-top:1px solid #404655}
-  table{top:0;left:auto;right:0;width:108px;height:100%;border:0}
+  #panes table{top:0;left:auto;right:0;width:108px;height:100%;border:0}
   tbody{grid-template-columns:1fr;padding-left:14px;gap:clamp(5px,2vh,24px)}
   tr{gap:1px}
   td{font-size:17px}
-  section select{background:#11151eef}
+  .choices{margin-right:104px}
+  output:not(:empty){left:calc(50% - 54px)}
 }
 @media(max-height:500px) and (orientation:landscape) {
   :root{--stats:54px;--bar:48px;--top:42px}
@@ -74,3 +81,29 @@ input {accent-color:var(--mint);cursor:pointer}
   #phase,#hint{display:none}
   select{padding:4px}
 }
+
+.volume {display:flex;align-items:center;gap:5px;font-size:12px;color:#e1e6ef;white-space:nowrap}
+.volume select {margin:0;padding-inline:8px}
+#paper {width:min(640px,96vw);background:#151923;border:1px solid #414653;color:#e7ebf5;border-radius:14px;padding:24px;line-height:1.65}
+#paper::backdrop {background:#05070bd9}
+#paper form {float:right}
+#paper form button {padding:0 9px;font-size:21px}
+#paper h2 {margin:0 0 10px;font-size:20px}
+#paper h3 {margin:20px 0 6px;font-size:15px}
+#paper a {color:var(--mint)}
+#paper p {color:#bdc6d6;font-size:13px}
+#paper table {width:100%;border-collapse:collapse}
+#paper tbody {display:table-row-group}
+#paper tr {display:table-row}
+#paper td,#paper th {font:13px system-ui;text-align:right;color:inherit;border-bottom:1px solid #ffffff1c;padding:5px 2px}
+#paper th:first-child {text-align:left}
+#paper thead th {color:#b59aff}
+#paper thead th:nth-child(odd):not(:first-child) {color:var(--mint)}
+@media(max-width:850px){
+  #about {padding:7px 5px;font-size:12px}
+  .volume {gap:2px;font-size:11px}
+  .volume select {padding-inline:3px}
+  #paper {padding:14px}
+  #paper td,#paper th {font-size:11px}
+}
+@media(max-width:370px){header svg {display:none}}

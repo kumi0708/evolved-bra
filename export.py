@@ -5,7 +5,7 @@
   python export.py --log runs/sports.jsonl --id 40 --name my_bra      自分で探した型
 
 数値は results/six_moves.json に、立体は web/data/moves/ に入る。立体は python serve.py で見る。
-体は、胸が大きめ・左が 13 % 大きい1人分（体の番号 11）、細かい網目。
+体は、胸の大きさを --size s/m/l で指定（既定は l）・左が 13 % 大きい1人分（体の番号 11）、細かい網目。
 """
 import argparse, json, time
 from pathlib import Path
@@ -73,7 +73,9 @@ def wear(lab, key, label, e, save=True):
 
 
 def main():
+    global OUT
     ap = argparse.ArgumentParser()
+    ap.add_argument("--size", choices=M.SIZES, default="l", help="胸の大きさ（s 小、m 中、l 大）")
     ap.add_argument("--only", nargs="*", choices=list(LABEL)[1:], help="着せる型（省略すると4つ全部）")
     ap.add_argument("--moves", nargs="*", choices=list(M.MOVES), default=SIX)
     ap.add_argument("--log", type=Path, help="自分の学習の記録")
@@ -81,6 +83,8 @@ def main():
     ap.add_argument("--name", default="mine", help="書き出す名前（英数字と _）")
     ap.add_argument("--no-view", action="store_true", help="立体は書き出さず、数値だけ")
     a = ap.parse_args()
+    OUT = HERE / "web/data" / (a.size if a.size != "l" else "") / "moves"
+    kept.clear()
     if a.log:
         L = [json.loads(l) for l in a.log.read_text("utf8").splitlines()]
         from evolve import ranked
@@ -89,7 +93,7 @@ def main():
         P = {f"{k}_{n}": e for k in ("sports", "regular") for n, e in pick(k).items()}
         use = {n: P[n] for n in a.only or list(LABEL)[1:]}
     t0 = time.time()
-    lab = Show("11", a.moves, ("normal",), False, "l")
+    lab = Show("11", a.moves, ("normal",), False, a.size)
     print(f"体の準備 {time.time() - t0:.0f} 秒", flush=True)
     if not a.no_view:
         for m in a.moves:
@@ -103,7 +107,7 @@ def main():
         print(f"{k:22s}{-r['sway']:+7.1f}%{-r['root']:+8.1f}%{r['strap_kpa']:8.2f}{r['tight']:8.2f}   （{time.time() - t0:.0f} 秒）", flush=True)
         for m, v in r["moves"].items():
             print(f"    {M.MOVES[m][0]:8s} 揺れ {-v['sway']:+6.1f}%  付け根 {-v['root']:+6.1f}%")
-    f = TABLE if not a.log and not a.only and a.moves == SIX else TABLE.with_name("last_export.json")
+    f = TABLE if a.size == "l" and not a.log and not a.only and a.moves == SIX else TABLE.with_name("last_export.json")
     f.parent.mkdir(exist_ok=True)
     f.write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf8")
     print("数値：", f.relative_to(HERE))
