@@ -1,4 +1,4 @@
-import { interval, interpolate } from './volume.js';
+import { interval, interpolate, previewSize, volumeAt, tickAt } from './volume.js';
 // export.py が書き出した立体を、2つ並べて動かす
 import { finish, knit, endCaps, skinMaterial, joinTorso, fitShoulders } from './studio.js';
 import * as THREE from 'three';
@@ -308,7 +308,7 @@ const pct = v => (v > 0 ? '−' : '+') + Math.abs(v).toFixed(0) + '%';
 let revision = 0;
 async function refresh() {
   const request = ++revision;
-  const selected = ranges.map(r => interval(+r.value));
+  const selected = ranges.map(r => interval(volumeAt(+r.value)));
   const old = move.value;
   const status = [...document.querySelectorAll('output')];
   document.body.dataset.ready = '0';
@@ -328,8 +328,9 @@ async function refresh() {
     move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
     const next = await Promise.all(picks.map(async (p,i) => {
       if (!both.length) return null;
-      const {base,other,weight} = selected[i];
+      const {base,other,weight,preview} = selected[i];
       const name = `${p.value}-${move.value}`;
+      if (preview) return previewSize(await load(base,name),preview);
       if (!other) return load(base,name);
       const [a,b] = await Promise.all([load(base,name),load(other,name)]);
       return interpolate(a,b,weight,NS);
@@ -353,7 +354,7 @@ async function refresh() {
     const section = p.closest('section');
     section.dataset.type = p.value;
     const c = show[i]?.c, row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
-    section.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
+    section.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : show[i].preview ? row('拡大プレビュー', '形状のみ') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
       : row('先端の揺れ（左右・上下・前後）', [0, 1, 2].map(k => ((c.mm[0][k] + c.mm[1][k]) / 2).toFixed(0)).join('・') + ' mm');
   });
   document.body.dataset.ready = '1';
@@ -373,18 +374,28 @@ ranges.forEach((range,i) => {
     }
     group.append(new Option(ml+' mL',ml));
   }
-  function update() {
-    const ml = +range.value;
-    const {base,other} = interval(ml);
-    preset.value = other ? String(ml) : base;
+  const large = document.createElement('optgroup');
+  large.label = '拡大プレビュー（形状のみ）';
+  for (let ml=800; ml<=3000; ml+=50) large.append(new Option(ml+' mL',ml));
+  preset.firstElementChild.after(large);
+  function update(reload=true) {
+    const ml = volumeAt(+range.value);
+    const {base,other,preview} = interval(ml);
+    preset.value = other || preview ? String(ml) : base;
     range.setAttribute('aria-valuetext', ml+' mL');
-    note.textContent = other ? '推定' : '計算値';
-    note.parentElement.classList.toggle('estimated',!!other);
-    refresh();
+    note.textContent = preview ? '拡大' : other ? '推定' : '計算値';
+    note.parentElement.classList.toggle('estimated',!!(other || preview));
+    if (reload) refresh();
   }
-  range.oninput = update;
+  const initial = Number(new URLSearchParams(location.search).get('preview'));
+  if (i===1 && initial>=800 && initial<=3000 && initial%50===0) {
+    range.value = tickAt(initial);
+    picks[0].value = picks[1].value;
+  }
+  update(false);
+  range.oninput = () => update();
   preset.onchange = () => {
-    range.value = presets[preset.value] ?? preset.value;
+    range.value = tickAt(presets[preset.value] ?? +preset.value);
     update();
   };
 });
@@ -410,8 +421,10 @@ renderer.setAnimationLoop(now => {
   orbit.update();
   cam.aspect = width / height;
   // ジャンプは上下移動が約32 cm。胴固定のときだけ通常の倍率に戻す。
+  const largest = Math.max(...show.map(f => f?.preview ?? 770));
+  const zoom = 1 + .27*(largest-770)/2230;
   const framing = move.value === 'jump' && !$('#fix').checked ? 1.5 : 1;
-  cam.fov = 2 * Math.atan(Math.tan(14 * rad) * Math.max(framing, .8 / cam.aspect)) / rad;
+  cam.fov = 2 * Math.atan(Math.tan(14 * rad) * zoom * Math.max(framing, .8 / cam.aspect)) / rad;
   // 操作欄の下に肩が収まるよう、各パネルの上に余白を取る。
   cam.setViewOffset(width, height, 0, -Math.min(32,height*.095), width, height);
   show.forEach((f, i) => {

@@ -28,7 +28,8 @@
   <div id="motions"></div>
   <p>各列は左からスポブラの標準型と探索型、普通のブラの標準型と探索型です。減少率は同じ体のブラなしを基準とし、比較画面では減少をマイナスで表示します。きつさと肩の圧力は立位の値です。</p>
   <p>770 mL の走行以外はこのフォークで再計算しました。普通のブラ Standard の歩行では、揺れの減少率が原作の49.39%に対し、再計算で50.42%でした。立位のきつさは順に2.32と2.33、肩の圧力はいずれも4.64 kPaです。</p>
-  <p>胸の数字は左右差を加える前の片胸の体積の目安です。310・515 mL はこのフォークで追加計算した走行条件です。その他の中間サイズは、隣り合う2サイズから形状と表示数値を線形補間した推定です。運動欄には両側で選べる動きだけが表示されます。</p>
+  <p>胸の数字は左右差を加える前の片胸の体積の目安です。310・515 mL はこのフォークで追加計算した走行条件です。310〜770 mL の中間サイズは、隣り合う2サイズから形状と表示数値を線形補間した推定です。運動欄には両側で選べる動きだけが表示されます。</p>
+  <p>800〜3,000 mL は770 mL の形状と服を一緒に拡大したイメージです。表示値は目標の目安で、実際の体積やこのサイズでの力学を再現したものではありません。</p>
   <a href="https://github.com/kumi0708/evolved-bra/blob/main/docs/REPRODUCE.md" target="_blank" rel="noopener">計算条件と再現手順 ↗</a>
 </dialog>
 <canvas id="gl"></canvas>
@@ -44,7 +45,7 @@
       </select></label>
     </div>
     <div class="adjust">
-      <input class="volume-range" aria-label="Aの胸の体積（mL）" type="range" min="310" max="770" step="5" value="770">
+      <input class="volume-range" aria-label="Aの胸の体積（mL）" type="range" min="310" max="995" step="5" value="770">
       <span>計算値</span>
     </div>
     <output aria-live="polite"></output>
@@ -61,7 +62,7 @@
       </select></label>
     </div>
     <div class="adjust">
-      <input class="volume-range" aria-label="Bの胸の体積（mL）" type="range" min="310" max="770" step="5" value="770">
+      <input class="volume-range" aria-label="Bの胸の体積（mL）" type="range" min="310" max="995" step="5" value="770">
       <span>計算値</span>
     </div>
     <output aria-live="polite"></output>

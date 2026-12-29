@@ -4,6 +4,7 @@ export function interval(ml) {
   for (const [key,value] of Object.entries(anchors)) {
     if (ml === value) return {base:key, weight:0};
   }
+  if (ml > anchors.l && ml <= 3000) return {base:'l', preview:ml, weight:0};
   if (!(ml > anchors.s && ml < anchors.l)) throw new RangeError('範囲外の体積');
   const other = ml < anchors.m ? 's' : 'l';
   return {base:'m', other, weight:(ml-anchors.m)/(anchors[other]-anchors.m)};
@@ -114,3 +115,39 @@ export function interpolate(a,b,w,ns) {
     render(studio) { a.render(studio); }
   };
 }
+
+// 770 mL より上は形状の例示のみ。体表と衣服に同じ連続変形をかける。
+// 胸郭からの距離に応じて広げ、肩・背面・腹部に向かって変形を消す。
+export function previewSize(figure,ml) {
+  const amount = Math.cbrt(ml/anchors.l)-1;
+  function smooth(x) {
+    const t = Math.max(0,Math.min(1,x));
+    return t*t*(3-2*t);
+  }
+  function expand(points) {
+    for (let i=0; i<points.length; i+=3) {
+      const x=points[i], y=points[i+1], z=points[i+2];
+      if (z<=.012 || y<-.15 || y>.15) continue;
+      const height = 1-smooth((Math.abs(y)-.05)/.10);
+      const distance = Math.hypot(x*.70,z);
+      const influence = height*smooth((z-.012)/.07)*smooth((distance-.101)/.069);
+      const factor = amount*influence;
+      points[i] += factor*x*.42;
+      points[i+1] += factor*(y*.54-.061);
+      points[i+2] += factor*(.066+.94*Math.max(0,z-.09));
+    }
+  }
+  return {
+    c:figure.c, preview:ml,
+    at(t,fix,move) {
+      figure.at(t,fix,move);
+      expand(figure.skin.array);
+      if (figure.cloth) expand(figure.cloth.array);
+    },
+    render(studio) { figure.render(studio); }
+  };
+}
+
+// 通常域は5 mL刻み。拡大域だけ刻みを広げてスライダーの精度を保つ。
+export const volumeAt = tick => tick<=770 ? tick : 800+(tick-775)*10;
+export const tickAt = ml => ml<=770 ? ml : 775+(ml-800)/10;
