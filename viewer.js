@@ -263,24 +263,71 @@ $('#angle').onchange = e => {
 };
 $('#view').onchange = () => document.body.classList.toggle('analysis', !!$('#view').selectedIndex);
 
-const cache = {}, load = n => cache[n] ??= Promise.all([json(`data/moves/${n}.json`), fetch(`data/moves/${n}.bin`).then(r => r.arrayBuffer())]).then(([c, b]) => new Figure(c, new Uint16Array(b), n));
+// 大は既存データをそのまま使用。小・中は同じ型を別の体で計算したもの。
+const directories = {l:'data/moves', m:'data/m/moves', s:'data/s/moves'};
+const catalogs = {l:Promise.resolve(index)}, cache = new Map();
+function catalog(size) {
+  return catalogs[size] ??= json(`${directories[size]}/index.json`).catch(error => {
+    delete catalogs[size];
+    throw error;
+  });
+}
+function load(size, name) {
+  const key = `${directories[size]}/${name}`;
+  if (!cache.has(key)) {
+    const data = Promise.all([json(key+'.json'),fetch(key+'.bin').then(r => r.arrayBuffer())]);
+    cache.set(key, data.then(([c,b]) => {
+      if (b.byteLength !== 6*c.frames*c.nodes) throw new Error(key);
+      return new Figure(c,new Uint16Array(b),name);
+    }).catch(error => {
+      cache.delete(key);
+      throw error;
+    }));
+  }
+  return cache.get(key);
+}
 const types = [...new Set(index.map(n => n.split('-')[0]))], names = Object.fromEntries(TYPES), order = TYPES.map(t => t[0]);
 types.sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
-const picks = [...document.querySelectorAll('#panes select')], move = $('#move'), show = [null, null];
+const sizes = [...document.querySelectorAll('.size')];
+const picks = [...document.querySelectorAll('.design')], move = $('#move'), show = [null, null];
 picks.forEach((s, i) => { s.append(...types.map(t => new Option(names[t] ?? t, t))); s.value = [['sports_standard', 'sports_evolved'][i], types[i], types[0]].find(t => types.includes(t)); s.onchange = refresh; });
 const pct = v => (v > 0 ? '−' : '+') + Math.abs(v).toFixed(0) + '%';
+let revision = 0;
 async function refresh() {
-  const both = MOVES.filter(m => picks.every(p => index.includes(`${p.value}-${m[0]}`))), old = move.value;
-  move.replaceChildren(...both.map(m => new Option(m[1], m[0])));
-  move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
-  await Promise.all(picks.map(async (p, i) => {
-    show[i] = both.length ? await load(`${p.value}-${move.value}`) : null;
-    p.parentElement.dataset.type = p.value;
+  const request = ++revision;
+  const selected = sizes.map(s => s.value);
+  const old = move.value;
+  const status = [...document.querySelectorAll('output')];
+  document.body.dataset.ready = '0';
+  show.fill(null);
+  document.querySelectorAll('#panes table').forEach(table => table.replaceChildren());
+  status.forEach(o => o.textContent = '読み込み中…');
+  try {
+    const lists = await Promise.all(selected.map(catalog));
+    if (request !== revision) return;
+    const both = MOVES.filter(([m]) => picks.every((p,i) => lists[i].includes(`${p.value}-${m}`)));
+    move.replaceChildren(...both.map(m => new Option(m[1], m[0])));
+    move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
+    const next = await Promise.all(picks.map((p,i) => both.length ? load(selected[i],`${p.value}-${move.value}`) : null));
+    if (request !== revision) return;
+    show.splice(0,2,...next);
+    status.forEach(o => o.textContent = '');
+  } catch (error) {
+    if (request !== revision) return;
+    console.error(error);
+    status.forEach(o => o.textContent = '読み込み失敗・選び直してください');
+    return;
+  }
+  picks.forEach((p,i) => {
+    const section = p.closest('section');
+    section.dataset.type = p.value;
     const c = show[i]?.c, row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
-    p.parentElement.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
+    section.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
       : row('先端の揺れ（左右・上下・前後）', [0, 1, 2].map(k => ((c.mm[0][k] + c.mm[1][k]) / 2).toFixed(0)).join('・') + ' mm');
-  }));
+  });
+  document.body.dataset.ready = '1';
 }
+sizes.forEach(s => s.onchange = refresh);
 move.onchange = refresh; await refresh();
 
 let t = 0, last = performance.now(), playing = true;
@@ -308,4 +355,31 @@ renderer.setAnimationLoop(now => {
     if (f) { f.at(t, $('#fix').checked, move.value); f.render(!$('#view').selectedIndex); } else renderer.clear();
   });
 });
-document.body.dataset.ready = '1';
+
+// 原著者の公開値と、選択した1運動の結果は別々に表示する。
+const paper = $('#paper');
+$('#about').onclick = async () => {
+  paper.showModal();
+  if ($('#summary table')) return;
+  try {
+    const source = await json('data/six_moves.json');
+    const columns = TYPES.slice(1).map(([key]) => source[key]);
+    function report(target, rows) {
+      const head = ['スポ標準','スポ探索','普通標準','普通探索'];
+      const body = rows.map(([title,format]) =>
+        `<tr><th scope="row">${title}</th>${columns.map(c => `<td>${format(c)}</td>`).join('')}</tr>`);
+      $(target).innerHTML = `<table><thead><tr><th></th>${head.map(h => `<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${body.join('')}</tbody></table>`;
+    }
+    report('#summary', [
+      ['揺れの減少', c => c.sway.toFixed(1)+'%'],
+      ['負荷の減少', c => c.root.toFixed(1)+'%'],
+      ['きつさ', c => c.tight.toFixed(2)],
+      ['肩 (kPa)', c => c.strap_kpa.toFixed(1)]
+    ]);
+    report('#motions', MOVES.filter(([m]) => columns.every(c => c.moves[m]))
+      .map(([m,label]) => [label,c => Math.round(c.moves[m].sway)+'%']));
+  } catch (error) {
+    $('#summary').textContent = '結果を読み込めませんでした。';
+    console.error(error);
+  }
+};

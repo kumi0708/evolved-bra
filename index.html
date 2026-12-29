@@ -15,11 +15,45 @@
   </svg>
   <strong>evolved<span>bra</span></strong><small>MOTION LAB</small>
   <select id="view" aria-label="表示"><option>立体表示</option><option>硬さ解析</option></select>
+  <button id="about" aria-haspopup="dialog">原記事と結果</button>
 </header>
+<dialog id="paper" aria-labelledby="paper-title">
+  <form method="dialog"><button aria-label="閉じる">×</button></form>
+  <h2 id="paper-title">原記事と計算結果</h2>
+  <a href="https://yu.muimiapps.com/writing/evolved-bra" target="_blank" rel="noopener">Yu-muimi「揺れの抑制と低い締め付けを両立するブラ設計の探索」↗</a>
+  <p>記事の表5〜7は、約770 mL・左が約13%大きい体での計算です。試着による実測値ではありません。</p>
+  <h3>6運動の平均と立位の圧力</h3>
+  <div id="summary"></div>
+  <h3>運動ごとの揺れの減少率</h3>
+  <div id="motions"></div>
+  <p>各列は左からスポブラの標準型と探索型、普通のブラの標準型と探索型です。減少率は同じ体のブラなしを基準とし、比較画面では減少をマイナスで表示します。きつさと肩の圧力は立位の値です。</p>
+  <p>胸の数字は左右差を加える前の片胸の体積の目安です。310・515 mL はこのフォークで追加計算した走行条件です。運動欄には両側で選べる動きだけが表示されます。</p>
+  <a href="https://github.com/kumi0708/evolved-bra/blob/main/docs/REPRODUCE.md" target="_blank" rel="noopener">計算条件と再現手順 ↗</a>
+</dialog>
 <canvas id="gl"></canvas>
 <main id="panes">
-  <section><b>A</b><select aria-label="左の型"></select><table></table></section>
-  <section><b>B</b><select aria-label="右の型"></select><table></table></section>
+  <section>
+    <div class="choices">
+      <b>A</b>
+      <select class="design" aria-label="左の型"></select>
+      <label class="volume">胸<select class="size" aria-label="Aの胸のサイズ" title="胸のサイズ（左右差を加える前の片胸の目安）">
+        <option value="s">310 mL</option><option value="m">515 mL</option><option value="l" selected>770 mL</option>
+      </select></label>
+    </div>
+    <output aria-live="polite"></output>
+    <table></table>
+  </section>
+  <section>
+    <div class="choices">
+      <b>B</b>
+      <select class="design" aria-label="右の型"></select>
+      <label class="volume">胸<select class="size" aria-label="Bの胸のサイズ" title="胸のサイズ（左右差を加える前の片胸の目安）">
+        <option value="s">310 mL</option><option value="m">515 mL</option><option value="l" selected>770 mL</option>
+      </select></label>
+    </div>
+    <output aria-live="polite"></output>
+    <table></table>
+  </section>
 </main>
 <footer>
   <select id="angle" aria-label="視点"><option value="-30">斜め</option><option value="0">正面</option><option value="90">側面</option><option value="180">背面</option></select>
