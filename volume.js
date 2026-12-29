@@ -151,3 +151,14 @@ export function previewSize(figure,ml) {
 // 通常域は5 mL刻み。拡大域だけ刻みを広げてスライダーの精度を保つ。
 export const volumeAt = tick => tick<=770 ? tick : 800+(tick-775)*10;
 export const tickAt = ml => ml<=770 ? ml : 775+(ml-800)/10;
+
+// cup_labels.py で求めたモデル固有の区切り。代表値には計算済みの3点を優先する。
+// [カップ、最小目盛の体積、メニュー選択時の代表値]
+export const cups = [
+  ['AA',310,310], ['A',445,515], ['B',610,770], ['C',800,900],
+  ['D',1000,1100], ['E',1250,1350], ['F',1500,1600], ['G',1750,1900],
+  ['H',2100,2250], ['I',2400,2600], ['J',2800,3000]
+];
+export function cupAt(ml) {
+  return cups.findLast(([,start]) => ml >= start)[0];
+}

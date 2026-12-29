@@ -28,7 +28,8 @@
   <div id="motions"></div>
   <p>各列は左からスポブラの標準型と探索型、普通のブラの標準型と探索型です。減少率は同じ体のブラなしを基準とし、比較画面では減少をマイナスで表示します。きつさと肩の圧力は立位の値です。</p>
   <p>770 mL の走行以外はこのフォークで再計算しました。普通のブラ Standard の歩行では、揺れの減少率が原作の49.39%に対し、再計算で50.42%でした。立位のきつさは順に2.32と2.33、肩の圧力はいずれも4.64 kPaです。</p>
-  <p>胸の数字は左右差を加える前の片胸の体積の目安です。310・515 mL はこのフォークで追加計算した走行条件です。310〜770 mL の中間サイズは、隣り合う2サイズから形状と表示数値を線形補間した推定です。運動欄には両側で選べる動きだけが表示されます。</p>
+  <p>カップは立位モデルのトップとアンダー（約84.5 cm）の差から求めた目安です。<a href="https://www.wacoal.jp/advice/contents/post-15.html" target="_blank" rel="noopener">ワコールのサイズ表</a>の中心値に近い区分を使い、Jは同じ間隔で延長しました。実際の着用サイズを保証するものではありません。スライダーで同じカップ内も微調整できます。</p>
+  <p>mLは左右差を加える前の片胸の体積の目安です。310・515 mL はこのフォークで追加計算した走行条件です。310〜770 mL の中間サイズは、隣り合う2サイズから形状と表示数値を線形補間した推定です。運動欄には両側で選べる動きだけが表示されます。</p>
   <p>800〜3,000 mL は770 mL の形状と服を一緒に拡大したイメージです。表示値は目標の目安で、実際の体積やこのサイズでの力学を再現したものではありません。</p>
   <a href="https://github.com/kumi0708/evolved-bra/blob/main/docs/REPRODUCE.md" target="_blank" rel="noopener">計算条件と再現手順 ↗</a>
 </dialog>
@@ -38,14 +39,10 @@
     <div class="choices">
       <b>A</b>
       <select class="design" aria-label="左の型"></select>
-      <label class="volume">胸<select class="size" aria-label="Aの胸のサイズ" title="胸のサイズ（左右差を加える前の片胸の目安）">
-        <optgroup label="計算値">
-          <option value="s">310 mL</option><option value="m">515 mL</option><option value="l" selected>770 mL</option>
-        </optgroup>
-      </select></label>
+      <label class="volume"><select class="size" aria-label="Aのカップの目安"></select></label>
     </div>
     <div class="adjust">
-      <input class="volume-range" aria-label="Aの胸の体積（mL）" type="range" min="310" max="995" step="5" value="770">
+      <input class="volume-range" aria-label="Aのカップ微調整" type="range" min="310" max="995" step="5" value="770">
       <span>計算値</span>
     </div>
     <output aria-live="polite"></output>
@@ -55,14 +52,10 @@
     <div class="choices">
       <b>B</b>
       <select class="design" aria-label="右の型"></select>
-      <label class="volume">胸<select class="size" aria-label="Bの胸のサイズ" title="胸のサイズ（左右差を加える前の片胸の目安）">
-        <optgroup label="計算値">
-          <option value="s">310 mL</option><option value="m">515 mL</option><option value="l" selected>770 mL</option>
-        </optgroup>
-      </select></label>
+      <label class="volume"><select class="size" aria-label="Bのカップの目安"></select></label>
     </div>
     <div class="adjust">
-      <input class="volume-range" aria-label="Bの胸の体積（mL）" type="range" min="310" max="995" step="5" value="770">
+      <input class="volume-range" aria-label="Bのカップ微調整" type="range" min="310" max="995" step="5" value="770">
       <span>計算値</span>
     </div>
     <output aria-live="polite"></output>
