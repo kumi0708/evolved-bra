@@ -6,6 +6,18 @@
 .\Launch.ps1 -Engine 'C:\Program Files\Epic Games\UE_5.9'
 ```
 
+## スタジオ表示
+
+![UE5 での走行比較](Studio.png)
+
+同梱の `Content/M_Studio.uasset` で、陶器調のマネキンと生地にスタジオ照明を模した陰影を付けます。編み目、切り替え線、縫い目とマークは表示用の装飾です。実際の材料分布は「硬さ解析」で確認してください。物理計算には影響しません。
+
+マテリアルを編集する場合は [Studio.hlsl](Studio.hlsl) を変更し、Unreal ディレクトリから次のコマンドでアセットを再生成します。通常の起動には不要です。
+
+```powershell
+& 'D:\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' (Resolve-Path EvolvedBra.uproject).Path -run=pythonscript "-script=$((Resolve-Path studio.py).Path)" -nullrhi -unattended -nop4 -nosound
+```
+
 ## 操作
 
 - A / B の型、体積、下段の運動はクリックで順送り。310・515 mL を含むと走行限定。

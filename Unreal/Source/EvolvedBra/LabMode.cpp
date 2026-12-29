@@ -113,6 +113,8 @@ struct FPanel {
     TArray<int32> Cloth,Indices;
     TArray<FVector> Vertices,Normals;
     TArray<FColor> Colors,Heat;
+    TArray<FVector2D> RestUV,Detail;
+    TArray<float> Border;
     TUniquePtr<FNativeRun> Run;
     TArray<FVector3f> GpuPoints;
     FChest GpuChest{};
@@ -149,6 +151,15 @@ struct FPanel {
         }
         Indices=Body.Tri; Indices.Append(Cloth);
         for(int i:Indices)if(!Local.IsValidIndex(i))return false;
+        // Open garment edges drive the binding mask in M_Studio.
+        RestUV.SetNumZeroed(N);Detail.SetNumZeroed(N);Border.Init(1.f,N);
+        TSet<uint64> Open;
+        for(int i=0;i<Cloth.Num();i+=3)for(int j=0;j<3;j++){
+            int A=Cloth[i+j],B=Cloth[i+(j+1)%3];
+            uint64 Edge=(uint64(FMath::Min(A,B))<<32)|uint32(FMath::Max(A,B));
+            if(!Open.Remove(Edge))Open.Add(Edge);
+        }
+        for(uint64 Edge:Open){Border[int(Edge>>32)]=0;Border[int(uint32(Edge))]=0;}
         Dirty=true;
         UE_LOG(LogTemp,Display,TEXT("Native mesh %s: %d vertices %d triangles"),*Suffix,N,Indices.Num()/3);
         return true;
@@ -229,7 +240,7 @@ struct FPanel {
         for(int i=0;i<Local.Num();i++){
             auto V=Local[i];
             if(!Fixed)V=Q.RotateVector(V)+P;
-            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+.01f)*100);
+            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+.048f)*100);
             Normals[i]=FVector::ZeroVector;
         }
         for(int i=0;i<Indices.Num();i+=3){
@@ -237,25 +248,23 @@ struct FPanel {
             FVector Normal=(Vertices[V]-Vertices[U])^(Vertices[Z]-Vertices[U]);
             Normals[U]+=Normal; Normals[V]+=Normal; Normals[Z]+=Normal;
         }
-        const FLinearColor Fabric=FLinearColor::FromSRGBColor(Design%2?FColor(145,116,250):FColor(14,208,179));
+        const FColor Fabric=Design%2?FColor(52,26,152):FColor(4,88,85);
         for(int i=0;i<Vertices.Num();i++){
-            FVector Dir=Normals[i].GetSafeNormal();
-            if(Dir.X>0)Dir=-Dir;
-            Normals[i]=Dir;
+            Normals[i]=Normals[i].GetSafeNormal();
             bool Skin=i<N+4125;
-            FLinearColor Base=Skin?FLinearColor(.69f,.75f,.82f):Fabric;
-            if(Analysis)Base=Skin?FLinearColor(.14f,.19f,.25f):FLinearColor::FromSRGBColor(Heat[i]);
-            float Light=.15f+.79f*FMath::Max(0.,Dir|FVector(-.76,-.4,.51))+.16f*FMath::Square(1.+Dir.X);
-            Colors[i]=(Base*Light).ToFColor(false);Colors[i].A=255;
+            if(Dirty){
+                RestUV[i]=FVector2D(Local[i].X,Local[i].Y);
+                Detail[i].X=Local[i].Z;
+            }
+            Detail[i].Y=Analysis?3.f:Skin?2.f:Border[i];
+            Colors[i]=Analysis?(Skin?FColor(36,48,64):Heat[i]):Skin?FColor(81,94,110):Fabric;
         }
         Mesh->SetWorldLocation(FVector(0,Width*Side*.25f,0));
         Mesh->SetWorldScale3D(FVector(Zoom));
         if(Dirty){
-            TArray<int32> Both=Indices;
-            for(int i=0;i<Indices.Num();i+=3){Both.Add(Indices[i+2]);Both.Add(Indices[i+1]);Both.Add(Indices[i]);}
-            Mesh->CreateMeshSection(0,Vertices,Both,Normals,{},Colors,{},false);
+            Mesh->CreateMeshSection(0,Vertices,Indices,Normals,RestUV,Detail,{},{},Colors,{},false);
             Dirty=false;
-        }else Mesh->UpdateMeshSection(0,Vertices,Normals,{},Colors,{});
+        }else Mesh->UpdateMeshSection(0,Vertices,Normals,RestUV,Detail,{},{},Colors,{});
     }
 };
 }
@@ -480,13 +489,27 @@ void ALabHUD::BeginPlay(){
     C->PostProcessSettings.bOverride_AutoExposureBias=true;
     C->PostProcessSettings.AutoExposureBias=-.65f;
     C->PostProcessSettings.bOverride_BloomIntensity=true;
-    C->PostProcessSettings.BloomIntensity=0;
+    C->PostProcessSettings.BloomIntensity=.16f;
     PlayerOwner->bAutoManageActiveCameraTarget=false;
     PlayerOwner->SetViewTarget(L.Camera);
     PlayerOwner->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
     PlayerOwner->bShowMouseCursor=true;
-    auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly"));
+    auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/M_Studio.M_Studio"));
     if(!Material||!L.Body.Load()){UE_LOG(LogTemp,Error,TEXT("Cannot initialize native geometry"));return;}
+    auto* Studio=GetWorld()->SpawnActor<AActor>();
+    auto* Wall=NewObject<UProceduralMeshComponent>(Studio);
+    Studio->SetRootComponent(Wall);
+    Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Wall->RegisterComponent();
+    Wall->SetMaterial(0,Material);
+    TArray<FVector> Corners;
+    TArray<FVector2D> UV,Mask;
+    for(int z:{-1,1})for(int y:{-1,1}){
+        Corners.Add(FVector(200,y*210,z*210));
+        UV.Add(FVector2D(y*2,z*2));
+        Mask.Add(FVector2D(0,4));
+    }
+    Wall->CreateMeshSection(0,Corners,{0,1,2,2,1,3},{},UV,Mask,{},{},{},{},false);
     L.Panels[1].Design=2;
     for(auto& Panel:L.Panels){
         auto* Actor=GetWorld()->SpawnActor<AActor>();
@@ -553,14 +576,14 @@ void ALabHUD::DrawHUD(){
     PlayerOwner->GetMousePosition(X,Y); X/=Scale;Y/=Scale;
     bool Press=PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
     bool Held=PlayerOwner->IsInputKeyDown(EKeys::LeftMouseButton);
-    FLinearColor Ink(.023f,.04f,.065f),Accent(.08f,.89f,.72f),White(.86f,.93f,1),Muted(.48f,.63f,.73f);
+    FLinearColor Ink(.006f,.012f,.022f),Accent(.16f,.96f,.79f),White(.86f,.93f,1),Muted(.48f,.63f,.73f);
     auto Box=[&](float A,float B,float D,float E,FLinearColor Color){DrawRect(Color,A*Scale,B*Scale,D*Scale,E*Scale);};
     auto Text=[&](FString Str,float A,float B,FLinearColor Color,float Size=1.25f){
         DrawText(Str,Color,A*Scale,B*Scale,GEngine->GetMediumFont(),Size*Scale);
     };
     auto Button=[&](FString Str,float A,float B,float D,bool On=false){
         bool Hover=X>=A&&X<A+D&&Y>=B&&Y<B+38;
-        Box(A,B,D,38,On?Accent:Hover?FLinearColor(.10f,.18f,.23f):FLinearColor(.045f,.085f,.125f));
+        Box(A,B,D,38,On?Accent:Hover?FLinearColor(.10f,.18f,.23f):FLinearColor(.021f,.038f,.058f));
         Text(Str,A+12,B+8,On?Ink:White);
         return Hover&&Press;
     };
@@ -646,7 +669,7 @@ void ALabHUD::DrawHUD(){
         }else if(Panel.Design){
             Line=FString::Printf(TEXT("揺れ  %+.1f%%      負荷  %+.1f%%      肩  %.2f kPa      きつさ  %.2f"),-S[1],-S[2],S[3],S[4]);
         }else Line=FString::Printf(TEXT("揺れ     左右 %.1f     上下 %.1f     前後 %.1f mm"),S[5],S[6],S[7]);
-        Box(A-290,H-141,580,48,Ink);Text(Line,A-268,H-128,White);
+        Box(A-290,H-141,580,48,Ink);Box(A-290,H-141,3,48,i?Accent:FLinearColor(.54f,.42f,1));Text(Line,A-268,H-128,White);
         if(L.Heat){
             Text(TEXT("MPa"),A-242,140,Muted);
             for(int j=0;j<6;j++){
