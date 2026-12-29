@@ -1,0 +1,357 @@
+#include "/Engine/Public/Platform.ush"
+
+// Model is a table of offsets (in 32-bit words), followed by immutable FEM1
+// blocks. Keep in sync with PackGpu in Nonlinear.h. SI units throughout.
+StructuredBuffer<uint> Model;
+RWStructuredBuffer<float3> Nodes; // interleaved world position, velocity
+RWStructuredBuffer<float3> Elastic;
+RWStructuredBuffer<uint> Aux; // grid, dynamic forces, closest points, shoulder anchors
+uint Step;
+
+#define N Model[0]
+#define NH Model[1]
+#define NQ Model[2]
+#define NS Model[3]
+#define NC Model[4]
+#define NT Model[5]
+#define NB Model[6]
+#define OFF 37125
+#define SKIN 4125
+#define FORCE 40000
+#define NEAR_BASE (FORCE+3*N)
+#define STICK_BASE (NEAR_BASE+NC)
+#define OUTPUT_BASE (STICK_BASE+3*NT)
+
+float scalar(uint i){return asfloat(Model[i]);}
+float2 vec2at(uint i){return asfloat(uint2(Model[i],Model[i+1]));}
+float3 vec3at(uint i){return asfloat(uint3(Model[i],Model[i+1],Model[i+2]));}
+float4 vec4at(uint i){return asfloat(uint4(Model[i],Model[i+1],Model[i+2],Model[i+3]));}
+float3 pos(uint i){return Nodes[2*i];}
+float3 vel(uint i){return Nodes[2*i+1];}
+float3 rotate(float4 q,float3 a){return a+2*cross(q.xyz,q.w*a+cross(q.xyz,a));}
+float3 invrot(float4 q,float3 a){return rotate(float4(-q.xyz,q.w),a);}
+uint cell(int3 ijk){uint3 k=uint3(ijk)&31u;return k.x+32*k.y+1024*k.z;}
+float3 safeunit(float3 a){return a/max(length(a),1.e-12);}
+
+#if KERNEL == 0
+// Warp's self-contact hash is refreshed every ten steps. Zero is the end
+// marker; the values in the linked list are local skin node numbers plus one.
+[numthreads(128,1,1)]
+void Main(uint3 id:SV_DispatchThreadID)
+{
+    uint a=id.x;
+    if(a>=SKIN)return;
+    uint old;
+    InterlockedExchange(Aux[cell(int3(floor(pos(OFF+a)*125)))],a+1,old);
+    Aux[32768+a]=old;
+}
+#elif KERNEL == 1
+// Eight lanes per element. First each lane integrates one Gauss point;
+// after the barrier it gathers one corner's eight weighted stresses.
+// Pad each row to nine entries so the transposed corner gather does not
+// serialize eight accesses to one shared-memory bank.
+groupshared float3 Grad[128*9];
+groupshared float3 X[128],V[128],PA[128],PB[128],PC[128];
+groupshared float2 Volume[128];
+
+[numthreads(128,1,1)]
+void Main(uint3 id:SV_DispatchThreadID,uint lane:SV_GroupIndex)
+{
+    uint e=min(id.x/8,NH-1);
+    uint q=lane&7, base=lane-q;
+    uint node=Model[Model[12]+8*e+q];
+    X[lane]=pos(node);
+    V[lane]=vel(node);
+    GroupMemoryBarrierWithGroupSync();
+    float3 a=0,b=0,c=0,da=0,db=0,dc=0;
+    [unroll] for(uint j=0;j<8;j++){
+        float3 g=vec3at(Model[13]+3*((j*NH+e)*8+q));
+        Grad[lane*9+j]=g;
+        float3 x=X[base+j],v=V[base+j];
+        a+=x*g.x;b+=x*g.y;c+=x*g.z;
+        da+=v*g.x;db+=v*g.y;dc+=v*g.z;
+    }
+    float3 ra=cross(b,c),rb=cross(c,a),rc=cross(a,b);
+    float det=dot(a,ra),weight=scalar(Model[14]+8*e+q);
+    Volume[lane]=float2(weight,weight*det);
+    GroupMemoryBarrierWithGroupSync();
+    float2 vol=0;
+    [unroll] for(uint k=0;k<8;k++)vol+=Volume[base+k];
+    uint m=Model[15]+9*e;
+    float p=scalar(m+5)*(vol.y/vol.x-1);
+    float J=max(det,.05);
+    float3x3 F=float3x3(a,b,c); // transposed, each row is a physical column
+    float3x3 cof=float3x3(ra,rb,rc);
+    float3x3 C=mul(F,transpose(F));
+    float I1=C[0][0]+C[1][1]+C[2][2];
+    float I2=.5*(I1*I1-dot(C[0],C[0])-dot(C[1],C[1])-dot(C[2],C[2]));
+    float t=pow(J,-1.0/3.0); t*=t;
+    float u=max(t*I1-3,0.), w=max(t*t*I2-3,0.);
+    float W1=2*t*(scalar(m)+scalar(m+2)*w+2*scalar(m+3)*u);
+    float W2=2*t*t*(scalar(m+1)+scalar(m+2)*u+2*scalar(m+4)*w);
+    float3x3 P=W1*(F-(I1/(3*J))*cof)+W2*(I1*F-mul(C,F)-(2*I2/(3*J))*cof)+p*cof;
+    float3x3 A=mul(F,transpose(float3x3(da,db,dc)));
+    P+=.5*scalar(m+6)*mul(A+transpose(A),F);
+    float3 f0=vec3at(Model[16]+3*e),fa=mul(f0,F);
+    float l=length(fa);
+    if(l>scalar(m+8)){
+        fa*=scalar(m+7)*(l-scalar(m+8))/l;
+        P+=float3x3(fa*f0.x,fa*f0.y,fa*f0.z);
+    }
+    PA[lane]=P[0]*weight;PB[lane]=P[1]*weight;PC[lane]=P[2]*weight;
+    GroupMemoryBarrierWithGroupSync();
+    float3 force=0;
+    [unroll] for(uint r=0;r<8;r++){
+        float3 g=Grad[(base+r)*9+q];
+        force-=PA[base+r]*g.x+PB[base+r]*g.y+PC[base+r]*g.z;
+    }
+    if(id.x<8*NH)Elastic[id.x]=force;
+}
+#elif KERNEL == 2
+// Only dynamic contacts and springs need scattered adds. SM5 has integer
+// atomics, so update the IEEE float bit pattern with compare/exchange.
+void addScalar(uint slot,float delta){
+    uint before=Aux[slot],seen;
+    [allow_uav_condition] while(true){
+        InterlockedCompareExchange(Aux[slot],before,asuint(asfloat(before)+delta),seen);
+        if(before==seen)break;
+        before=seen;
+    }
+}
+void addForce(uint i,float3 f){
+    addScalar(FORCE+3*i,f.x);addScalar(FORCE+3*i+1,f.y);addScalar(FORCE+3*i+2,f.z);
+}
+float3 normalAt(int i){
+    int u=(i-OFF)%75,v=(i-OFF)/75;
+    return safeunit(cross(pos(i+(u<74?1:0))-pos(i-(u>0?1:0)),
+                          pos(i+(v<54?75:0))-pos(i-(v>0?75:0))));
+}
+float3 traction(float3 n,float3 vr,float pen,float kp,float cp,float mu,float area){
+    float vn=dot(vr,n),fn=area*max(kp*pen-cp*vn,0.);
+    float3 vt=vr-n*vn;
+    return n*fn-vt*min(area*10*cp,mu*fn/(length(vt)+1.e-9));
+}
+// SM5 division normally multiplies by a rounded reciprocal. Recover the
+// residual, especially important for very stiff cup fabrics.
+float quotient(float x,float y){
+    precise float r=rcp(y);
+    precise float t=x*r;
+    precise float u=mad(-t,y,x);
+    precise float z=mad(u,r,t);
+    return z;
+}
+float inner3(float3 a,float3 b){
+    precise float s=mad(a.z,b.z,mad(a.y,b.y,a.x*b.x));
+    return s;
+}
+void membrane(uint e){
+    uint indices[4];
+    float3 x[4],v[4],force[4];
+    [unroll] for(uint i=0;i<4;i++){
+        indices[i]=Model[Model[17]+4*e+i];
+        x[i]=pos(indices[i]);v[i]=vel(indices[i]);force[i]=0;
+    }
+    float4 k=vec4at(Model[20]+4*e);
+    float2 comp=vec2at(Model[21]+2*e),pre=vec2at(Model[22]+2*e);
+    [loop] for(uint q=0;q<4;q++){
+        precise float3 a=0,b=0,d=0,h=0;
+        float3 P=0,Q=0;
+        float2 g[4];
+        [unroll] for(uint j=0;j<4;j++){
+            float2 raw=vec2at(Model[18]+2*(16*e+4*q+j));
+            g[j]=float2(quotient(raw.x,pre.x),quotient(raw.y,pre.y));
+            a=mad(x[j],g[j].x,a);b=mad(x[j],g[j].y,b);
+            d=mad(v[j],g[j].x,d);h=mad(v[j],g[j].y,h);
+        }
+        // Eigenvector of the in-plane right Cauchy-Green tensor. Evaluate
+        // the half-angle analytically to avoid subtracting nearly equal
+        // stretches and the SM5 atan2/sincos approximation at principal axes.
+        float xx=inner3(a,a)-inner3(b,b)+1.e-12;
+        float xy=2*inner3(a,b);
+        float hlen=sqrt(xx*xx+xy*xy);
+        float2 principal=xx>=0?float2(hlen+xx,xy):float2(abs(xy),xy<0?xx-hlen:hlen-xx);
+        principal=hlen>0?normalize(principal):float2(1,0);
+        [unroll] for(uint axis=0;axis<2;axis++){
+            float c=axis==0?principal.x:-principal.y;
+            float s=axis==0?principal.y:principal.x;
+            float3 dir=a*c+b*s;
+            float l=max(sqrt(inner3(dir,dir)),.0001);
+            dir=float3(quotient(dir.x,l),quotient(dir.y,l),quotient(dir.z,l));
+            float kd=k.x*(c*c+comp.x*s*s);
+            float stress=max(kd*(l-1),-comp.y)+k.y*max(l-k.z,0.)+k.w*dot(dir,d*c+h*s);
+            P+=dir*(stress*c);Q+=dir*(stress*s);
+        }
+        float w=scalar(Model[19]+4*e+q);
+        [unroll] for(uint r=0;r<4;r++)force[r]-=w*(P*g[r].x+Q*g[r].y);
+    }
+    [unroll] for(uint j=0;j<4;j++)Elastic[8*NH+4*e+j]=force[j];
+}
+void spring(uint e){
+    uint i=Model[Model[23]+2*e],j=Model[Model[23]+2*e+1];
+    float3 d=pos(j)-pos(i);
+    float l=max(length(d),1.e-6); d/=l;
+    float4 k=vec4at(Model[24]+4*e);
+    float t=k.x*(l-k.y);
+    if(k.w>.5)t=max(t,0.);
+    float3 f=d*(t+k.z*dot(vel(j)-vel(i),d));
+    addForce(i,f);addForce(j,-f);
+}
+float param(uint i){return scalar(Model[34]+i);}
+void cloth(uint e){
+    int i=Model[Model[25]+e],k=Aux[NEAR_BASE+e];
+    int2 nearest=int2((k-OFF)%75,(k-OFF)/75);
+    float3 x=pos(i),r=x-pos(k);
+    float best=dot(r,r);
+    [unroll] for(int y=-1;y<=1;y++)[unroll] for(int z=-1;z<=1;z++){
+        int2 ij=clamp(nearest+int2(z,y),int2(1,1),int2(73,53));
+        int j=OFF+ij.x+ij.y*75;
+        float3 diff=x-pos(j);
+        float dd=dot(diff,diff);
+        if(dd<best){best=dd;k=j;}
+    }
+    Aux[NEAR_BASE+e]=k;
+    r=x-pos(k);
+    int di=dot(r,pos(k+1)-pos(k-1))<0?-1:1;
+    int dj=dot(r,pos(k+75)-pos(k-75))<0?-75:75;
+    float3 a=pos(k+di)-pos(k),b=pos(k+dj)-pos(k);
+    float A=dot(a,a),B=dot(a,b),C=dot(b,b),det=max(A*C-B*B,1.e-16);
+    float u=saturate((C*dot(r,a)-B*dot(r,b))/det);
+    float v=saturate((A*dot(r,b)-B*dot(r,a))/det);
+    float4 w=float4((1-u)*(1-v),u*(1-v),(1-u)*v,u*v);
+    int4 ids=int4(k,k+di,k+dj,k+di+dj);
+    float3 xs=0,vs=0,n=0;
+    [unroll] for(int m=0;m<4;m++){
+        xs+=w[m]*pos(ids[m]);vs+=w[m]*vel(ids[m]);n+=w[m]*normalAt(ids[m]);
+    }
+    n=safeunit(n);
+    float pen=param(0)-dot(x-xs,n);
+    Aux[OUTPUT_BASE+e]=0;
+    if(pen>0&&pen<.03){
+        float3 f=traction(n,vel(i)-vs,pen,param(1),param(2),param(3),scalar(Model[26]+e));
+        Aux[OUTPUT_BASE+e]=asuint(param(1)*pen);
+        addForce(i,f);
+        [unroll] for(int j=0;j<4;j++)addForce(ids[j],-w[j]*f);
+    }
+}
+void setAnchor(uint j,float3 q){
+    Aux[j]=asuint(q.x);Aux[j+1]=asuint(q.y);Aux[j+2]=asuint(q.z);
+}
+void shoulder(uint e){
+    uint i=Model[Model[27]+e],s=Model[Model[28]+e];
+    uint p=Model[35]+13*Step,g=3*(2*min(Step,Model[7]-1)+s);
+    float4 rot=vec4at(p+3);
+    float3 r=pos(i)-vec3at(p);
+    float3 q=invrot(rot,r)-vec3at(Model[29]+3*s)-vec3at(Model[36]+g);
+    float3 axis=vec3at(Model[30]+3*s);
+    float3 d=q-axis*dot(q,axis);
+    float l=max(length(d),1.e-6),pen=param(4)-l;
+    uint j=STICK_BASE+3*e,target=OUTPUT_BASE+NC+2*e;
+    Aux[target+1]=0;
+    if(pen<=0){setAnchor(j,q);Aux[target]=0;return;}
+    float3 n=d/l;
+    float3 vr=invrot(rot,vel(i)-vec3at(p+7)-cross(vec3at(p+10),r))-vec3at(Model[37]+g);
+    float vn=dot(vr,n),fn=max(800*pen-.1*vn,0.);
+    float3 u=q-asfloat(uint3(Aux[j],Aux[j+1],Aux[j+2]));
+    float3 ft=-800*(u-n*dot(u,n));
+    float a=length(ft),limit=param(5)*fn;
+    if(a>limit){
+        ft*=limit/a;
+        setAnchor(j,q+ft/800);
+        Aux[target+1]=asuint(1.0);
+    }else ft-=(vr-n*vn)*.02;
+    Aux[target]=asuint(fn);
+    addForce(i,rotate(rot,n*fn+ft));
+}
+float radius(float y,float a){
+    float j=clamp((y-param(6))/param(7),0.,float(Model[8])-1.001);
+    float i=clamp((a-param(8))/param(9),0.,float(Model[9])-1.001);
+    uint k=Model[33]+uint(j)*Model[9]+uint(i);
+    float u=frac(i);
+    float t=lerp(scalar(k),scalar(k+1),u);
+    k+=Model[9];
+    return lerp(t,lerp(scalar(k),scalar(k+1),u),frac(j));
+}
+void rear(uint e){
+    uint i=Model[Model[31]+e], p=Model[35]+13*Step;
+    uint target=OUTPUT_BASE+NC+2*NT+e;
+    Aux[target]=0;
+    float4 rot=vec4at(p+3);
+    float3 r=pos(i)-vec3at(p),q=invrot(rot,r);
+    float a=atan2(q.x,q.z);if(a<0)a+=6.2831853;
+    if(q.y>.125||a<1.25||a>5.0332)return;
+    float h=length(q.xz);
+    if(h<1.e-8)return;
+    float ra=(radius(q.y,a+.03)-radius(q.y,a-.03))/.06;
+    float ry=(radius(q.y+.004,a)-radius(q.y-.004,a))/.008;
+    float3 n=float3(q.x/h-ra*q.z/(h*h),-ry,q.z/h+ra*q.x/(h*h));
+    float pen=(radius(q.y,a)+param(10)-h)/length(n);
+    if(pen<=0||pen>.03)return;
+    float3 vr=invrot(rot,vel(i)-vec3at(p+7)-cross(vec3at(p+10),r));
+    Aux[target]=asuint(1.5e6*pen);
+    addForce(i,rotate(rot,traction(safeunit(n),vr,pen,1.5e6,300,param(11),scalar(Model[32]+e))));
+}
+// Nine lanes per skin point. Each lane walks three adjacent cells.
+// Every candidate still receives the original distance and normal tests.
+void selfContact(int task){
+    int a=task/9, column=task%9;
+    int u=column/3-1,v=column%3-1;
+    int i=a%75,j=a/75;
+    if(i<1||i>73||j<1||j>53)return;
+    float3 x=pos(OFF+a),f=0;
+    int3 p=int3(floor(x*125));
+    [unroll] for(int w=-1;w<=1;w++){
+        uint link=Aux[cell(p+int3(u,v,w))];
+        [loop] while(link!=0){
+            int b=int(link)-1;
+            link=Aux[32768+b];
+            int bi=b%75,bj=b/75;
+            if(abs(bi-i)<=4&&abs(bj-j)<=4)continue;
+            if(bi<1||bi>73||bj<1||bj>53)continue;
+            float3 d=x-pos(OFF+b);
+            float l=length(d);
+            [branch] if(l<.005&&l>1.e-6){
+                if(dot(normalAt(OFF+a),normalAt(OFF+b))>=0)continue;
+                d/=l;
+                f+=d*(80*(.005-l)-.02*dot(vel(OFF+a)-vel(OFF+b),d));
+            }
+        }
+    }
+    if(any(f!=0))addForce(OFF+a,f);
+}
+[numthreads(64,1,1)]
+void Main(uint3 id:SV_DispatchThreadID){
+    uint e=id.x;
+    if(e<NQ){membrane(e);return;}e-=NQ;
+    if(e<NS){spring(e);return;}e-=NS;
+    if(e<NC){cloth(e);return;}e-=NC;
+    if(e<NT){shoulder(e);return;}e-=NT;
+    if(e<NB){rear(e);return;}e-=NB;
+    if(e<9*SKIN)selfContact(e);
+}
+#elif KERNEL == 3
+[numthreads(128,1,1)]
+void Main(uint3 id:SV_DispatchThreadID){
+    uint i=id.x;
+    if(i>=N)return;
+    uint j=FORCE+3*i;
+    float3 f=asfloat(uint3(Aux[j],Aux[j+1],Aux[j+2]));
+    Aux[j]=0;Aux[j+1]=0;Aux[j+2]=0;
+    if((Step+1)%10==0&&i<32768)Aux[i]=0;
+    float3 x,v;
+    if(Model[Model[11]+i]!=0){
+        uint p=Model[35]+13*(Step+1);
+        float3 r=rotate(vec4at(p+3),vec3at(Model[39]+i*3));
+        x=vec3at(p)+r;
+        v=vec3at(p+7)+cross(vec3at(p+10),r);
+    }else{
+        [loop] for(uint k=0;k<Model[40];k++){
+            uint slot=Model[Model[38]+i+k*N];
+            if(slot==0xffffffffu)break;
+            f+=Elastic[slot];
+        }
+        v=vel(i)+(f/scalar(Model[10]+i)+float3(0,-9.81,0))*.00004;
+        x=pos(i)+v*.00004;
+    }
+    Nodes[2*i]=x;Nodes[2*i+1]=v;
+}
+#endif

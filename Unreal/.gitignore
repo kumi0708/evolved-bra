@@ -1,0 +1,10 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+SDK/
+.vs/
+*.sln
+States/
+Meshes/
+Modes/

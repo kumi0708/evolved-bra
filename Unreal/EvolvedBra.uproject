@@ -1,0 +1,18 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.9",
+  "Plugins": [{"Name":"ProceduralMeshComponent","Enabled":true}],
+  "Modules": [
+    {
+      "Name": "LabCompute",
+      "Type": "Runtime",
+      "LoadingPhase": "PostConfigInit"
+    },
+    {
+      "Name": "EvolvedBra",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ]
+}
+
