@@ -50,7 +50,7 @@ struct FBodyData {
     TArray<FLink> Links;
     bool Load(){
         TArray<uint8> Bytes;
-        if(!FFileHelper::LoadFileToArray(Bytes,*LocalFile(TEXT("Meshes/body.mesh"))))return false;
+        if(!FFileHelper::LoadFileToArray(Bytes,*LocalFile(TEXT("Meshes/portrait.mesh"))))return false;
         FMemoryReader R(Bytes);
         if(!ReadBlock(R,Base)||!ReadBlock(R,Tri)||!ReadBlock(R,Links)||Base.IsEmpty())return false;
         for(int i=0;i<Base.Num();i++){
@@ -114,7 +114,44 @@ struct FPanel {
     TArray<FVector> Vertices,Normals;
     TArray<FColor> Colors,Heat;
     TArray<FVector2D> RestUV,Detail;
-    TArray<float> Border;
+    TArray<float> Border,Occlusion;
+    TArray<int32> Heads,Next;
+    TArray<FVector> Smooth;
+    // 16 mm buckets. Wrapped addresses only add candidates, never false shadows.
+    static int Cell(FIntVector P){return (P.X&31)+32*(P.Y&31)+1024*(P.Z&31);}
+    static FIntVector Bucket(FVector3f P){
+        return FIntVector(FMath::FloorToInt(P.X*62.5f),FMath::FloorToInt(P.Y*62.5f),FMath::FloorToInt(P.Z*62.5f));
+    }
+    void ShadeBody(int SkinCount){
+        // Resolve the distance to garment edges each frame in body coordinates.
+        Heads.Init(-1,32768);
+        Next.SetNumUninitialized(Local.Num());
+        Occlusion.Init(0.f,SkinCount);
+        for(int i=0;i<SkinCount;i++){
+            int& Head=Heads[Cell(Bucket(Local[i]))];
+            Next[i]=Head;Head=i;
+        }
+        for(int j=SkinCount;j<Local.Num();j++){
+            if(Border[j]!=0)continue;
+            FVector3f Center=Local[j]-FVector3f(.002f,.004f,0);
+            FIntVector B=Bucket(Center);
+            for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++){
+                int k=Heads[Cell(B+FIntVector(x,y,z))];
+                for(;k>=0;k=Next[k]){
+                    float d=FVector3f::DistSquared(Local[k],Center);
+                    Occlusion[k]=FMath::Max(Occlusion[k],1.f-d/.000256f);
+                }
+            }
+        }
+        // Smooth only shading normals, retaining all simulated positions.
+        Smooth.Init(FVector::ZeroVector,SkinCount);
+        for(int i=0;i<Indices.Num()-Cloth.Num();i+=3){
+            int a=Indices[i],b=Indices[i+1],c=Indices[i+2];
+            FVector sum=Normals[a]+Normals[b]+Normals[c];
+            Smooth[a]+=sum;Smooth[b]+=sum;Smooth[c]+=sum;
+        }
+        for(int i=0;i<SkinCount;i++)Normals[i]=Normals[i]*6.+Smooth[i];
+    }
     TUniquePtr<FNativeRun> Run;
     TArray<FVector3f> GpuPoints;
     FChest GpuChest{};
@@ -240,7 +277,7 @@ struct FPanel {
         for(int i=0;i<Local.Num();i++){
             auto V=Local[i];
             if(!Fixed)V=Q.RotateVector(V)+P;
-            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+.048f)*100);
+            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+.068f)*100);
             Normals[i]=FVector::ZeroVector;
         }
         for(int i=0;i<Indices.Num();i+=3){
@@ -248,6 +285,8 @@ struct FPanel {
             FVector Normal=(Vertices[V]-Vertices[U])^(Vertices[Z]-Vertices[U]);
             Normals[U]+=Normal; Normals[V]+=Normal; Normals[Z]+=Normal;
         }
+        const bool Worn=Design!=0 && !Cloth.IsEmpty() && !Analysis;
+        if(Worn)ShadeBody(N+4125);
         const FColor Fabric=Design%2?FColor(52,26,152):FColor(4,88,85);
         for(int i=0;i<Vertices.Num();i++){
             Normals[i]=Normals[i].GetSafeNormal();
@@ -256,7 +295,8 @@ struct FPanel {
                 RestUV[i]=FVector2D(Local[i].X,Local[i].Y);
                 Detail[i].X=Local[i].Z;
             }
-            Detail[i].Y=Analysis?3.f:Skin?2.f:Border[i];
+            // UV1.y: fabric [0,1], covered outfit's body [1.6,1.9], mannequin 2, analysis 3.
+            Detail[i].Y=Analysis?3.f:!Skin?Border[i]:Worn?1.6f+.3f*Occlusion[i]:2.f;
             Colors[i]=Analysis?(Skin?FColor(36,48,64):Heat[i]):Skin?FColor(81,94,110):Fabric;
         }
         Mesh->SetWorldLocation(FVector(0,Width*Side*.25f,0));
@@ -274,7 +314,7 @@ struct FLabView {
     FPanel Panels[2];
     ACameraActor* Camera=nullptr;
     int Move=0;
-    float Phase=0,Speed=.25f,Yaw=-25,Pitch=0,Zoom=1,LastX=0,LastY=0;
+    float Phase=0,Speed=.25f,Yaw=-18,Pitch=0,Zoom=1.60f,LastX=0,LastY=0;
     bool Play=true,Fixed=false,Heat=false,Live=false,Ready=false,Dragging=false,Seeking=false;
     void Reload(){
         Live=false;
@@ -587,6 +627,7 @@ void ALabHUD::DrawHUD(){
         Text(Str,A+12,B+8,On?Ink:White);
         return Hover&&Press;
     };
+    Box(0,64,W,61,FLinearColor(.009f,.017f,.029f));
     Box(0,0,W,64,Ink);Box(W/2-1,64,2,H-138,Ink);
     Text(TEXT("evolved"),25,14,White,1.85f); Text(TEXT("bra"),134,14,Accent,1.85f);
     Text(TEXT("MOTION LAB    /    UE5"),221,22,Muted);

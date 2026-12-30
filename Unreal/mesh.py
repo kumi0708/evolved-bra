@@ -13,6 +13,40 @@ shape = np.reshape(body['shape'],(-1,3))
 show = np.array(body['show'])
 stand = np.fromfile(src/'stand.bin','<u2').reshape(-1,3)[37125:41250]*.7/65535-.35
 shift = shape-stand
+# Continue the two open upper-arm loops for the portrait crop. These rings
+# belong only to the render mesh. FEM indices remain local to the solver.
+from collections import Counter
+quads = np.reshape(body['quads'],(-1,4))
+counts = Counter(tuple(sorted(pair)) for q in quads for pair in zip(q,np.roll(q,-1)))
+sleeves = []
+for sign in (-1,1):
+    edges = [(i,j) for q in quads for i,j in zip(q,np.roll(q,-1))
+             if counts[tuple(sorted((i,j)))] == 1 and
+             all(-.102 < base[k,1] < -.085 and sign*base[k,0] > .13 for k in (i,j))]
+    # The chest opening passes through this height as well. Keep only
+    # the connected component containing the outermost arm vertex.
+    arm = {max((i for pair in edges for i in pair),key=lambda i: sign*base[i,0])}
+    while True:
+        more = {k for i,j in edges if i in arm or j in arm for k in (i,j)}
+        if more <= arm: break
+        arm.update(more)
+    edges = [(i,j) for i,j in edges if i in arm]
+    loop = sorted(arm)
+    assert len(edges)==len(loop)==40
+    start = base[loop]
+    center = start.mean(0)
+    prev = dict(zip(loop,loop))
+    # depth, lateral shift, forward shift, horizontal and sagittal radii
+    for depth,dx,dz,rx,rz in [
+        (.012,.001,0,.99,.99),(.035,.004,.001,.96,.96),(.062,.007,.003,.90,.90),
+        (.085,.010,.004,.84,.84),(.100,.012,.005,.82,.80),(.118,.014,.009,.84,.82),
+        (.143,.016,.016,.89,.88),(.164,.018,.023,.86,.83),(.198,.022,.036,.77,.74),
+        (.240,.027,.054,.65,.66),(.300,.033,.081,.53,.53)]:
+        ring = center+[sign*dx,-depth,dz]+(start-center)*[rx,1,rz]
+        new = dict(zip(loop,range(len(base),len(base)+len(loop))))
+        sleeves.extend([prev[j],prev[i],new[i],new[j]] for i,j in edges)
+        base = np.vstack([base,ring])
+        prev = new
 n = len(base)
 
 def tris(q):
@@ -38,7 +72,7 @@ def ring(faces):
 
 grid = np.array([[i,i+1,i+76,i+75] for i in range(75*54) if i%75!=74])
 inner = tris(grid[show[grid].min(1)>.97])+n
-outer = tris(body['quads'])
+outer = tris(np.vstack([quads,sleeves]))
 rest = np.vstack([base,shape])
 a,b = ring(outer),ring(inner)
 def area(r):
@@ -78,7 +112,6 @@ def write(path,*arrays):
             f.write(value.nbytes.to_bytes(4,'little'))
             value.tofile(f)
 
-write(dst/'body.mesh',base.astype('f'),faces.astype('i'),np.array(links,'f'))
 for size,folder in [('l',src),('m',src/'m'),('s',src/'s')]:
     for key in json.loads((folder/'moves/index.json').read_text('utf8')):
         file = folder/'moves'/key
@@ -121,4 +154,6 @@ for size,folder in [('l',src),('m',src/'m'),('s',src/'s')]:
         stats = [c['period'],c['sway'],c['root'],c.get('strap_kpa',0),c.get('tight',0),*np.mean(c['mm'],0)]
         write(dst/(size+'-'+key+'.mesh'),np.array(stats,'f'),np.array(c['chest'],'f'),
               offset.astype('f'),np.array(cloth,'i')+n,np.array(mpa,'f'))
+# Launch.ps1 uses this file to detect a complete upgrade from the old torso.
+write(dst/'portrait.mesh',base.astype('f'),faces.astype('i'),np.array(links,'f'))
 print('Meshes',len(list(dst.glob('*.mesh'))))

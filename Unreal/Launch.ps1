@@ -2,7 +2,7 @@ param([string]$Engine = 'D:\Epic Games\UE_5.9', [switch]$BuildOnly, [switch]$Ver
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'EvolvedBra.uproject'
 $python = Join-Path $PSScriptRoot '../.venv/Scripts/python.exe'
-if (!(Test-Path "$PSScriptRoot/Meshes/body.mesh") -or
+if (!(Test-Path "$PSScriptRoot/Meshes/portrait.mesh") -or
     @(Get-ChildItem "$PSScriptRoot/Meshes" -Filter '*.mesh').Count -lt 41) {
     & $python -X utf8 "$PSScriptRoot/mesh.py"
     if ($LASTEXITCODE) { throw 'Mesh preparation failed' }
