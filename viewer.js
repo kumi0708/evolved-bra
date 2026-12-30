@@ -1,4 +1,4 @@
-import { interval, interpolate, previewSize, volumeAt, tickAt, cups, cupAt } from './volume.js';
+import { interval, interpolate, cups, cupAt } from './volume.js';
 // export.py が書き出した立体を、2つ並べて動かす
 import { finish, knit, endCaps, skinMaterial, joinTorso, fitShoulders } from './studio.js';
 import * as THREE from 'three';
@@ -271,8 +271,9 @@ $('#angle').onchange = e => {
 };
 $('#view').onchange = () => document.body.classList.toggle('analysis', !!$('#view').selectedIndex);
 
-// 大は既存データをそのまま使用。小・中は同じ型を別の体で計算したもの。
-const directories = {l:'data/moves', m:'data/m/moves', s:'data/s/moves'};
+// 元のBだけは従来の配置を保つ。
+const directories = Object.fromEntries(cups.map(([, , ,key]) =>
+  [key,key==='l' ? 'data/moves' : `data/${key}/moves`]));
 const catalogs = {l:Promise.resolve(index)}, cache = new Map();
 function catalog(size) {
   return catalogs[size] ??= json(`${directories[size]}/index.json`).catch(error => {
@@ -308,7 +309,7 @@ const pct = v => (v > 0 ? '−' : '+') + Math.abs(v).toFixed(0) + '%';
 let revision = 0;
 async function refresh() {
   const request = ++revision;
-  const selected = ranges.map(r => interval(volumeAt(+r.value)));
+  const selected = ranges.map(r => interval(+r.value));
   const old = move.value;
   const status = [...document.querySelectorAll('output')];
   document.body.dataset.ready = '0';
@@ -320,7 +321,7 @@ async function refresh() {
       const first = await catalog(base);
       if (!other) return first;
       const second = await catalog(other);
-      return first.filter(key => key.endsWith('-run') && second.includes(key));
+      return first.filter(key => second.includes(key));
     }));
     if (request !== revision) return;
     const both = MOVES.filter(([m]) => picks.every((p,i) => lists[i].includes(`${p.value}-${m}`)));
@@ -328,9 +329,8 @@ async function refresh() {
     move.value = both.some(m => m[0] === old) ? old : both.some(m => m[0] === 'run') ? 'run' : both[0]?.[0] ?? '';
     const next = await Promise.all(picks.map(async (p,i) => {
       if (!both.length) return null;
-      const {base,other,weight,preview} = selected[i];
+      const {base,other,weight} = selected[i];
       const name = `${p.value}-${move.value}`;
-      if (preview) return previewSize(await load(base,name),preview);
       if (!other) return load(base,name);
       const [a,b] = await Promise.all([load(base,name),load(other,name)]);
       return interpolate(a,b,weight,NS);
@@ -354,7 +354,7 @@ async function refresh() {
     const section = p.closest('section');
     section.dataset.type = p.value;
     const c = show[i]?.c, row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
-    section.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : show[i].preview ? row('拡大プレビュー', '形状のみ') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
+    section.querySelector('table').innerHTML = !c ? row('この2つに共通の運動がありません', '') : c.quad ? row('先端の揺れ', pct(c.sway)) + row('付け根の負荷', pct(c.root)) + row('肩の圧力', c.strap_kpa.toFixed(1) + ' kPa') + row('きつさ', c.tight.toFixed(2))
       : row('先端の揺れ（左右・上下・前後）', [0, 1, 2].map(k => ((c.mm[0][k] + c.mm[1][k]) / 2).toFixed(0)).join('・') + ' mm');
   });
   document.body.dataset.ready = '1';
@@ -364,27 +364,29 @@ ranges.forEach((range,i) => {
   const note = range.nextElementSibling;
   for (const [cup] of cups) preset.add(new Option(cup+'カップ',cup));
   function update(reload=true) {
-    const ml = volumeAt(+range.value);
-    const {other,preview} = interval(ml);
-    const label = cupAt(ml)+'カップ目安（約'+ml.toLocaleString('ja-JP')+' mL）';
-    preset.value = cupAt(ml);
+    const tick = +range.value;
+    const {other} = interval(tick);
+    const cup = cupAt(tick);
+    const source = other ? '隣接する2サイズの補間' : 'サイズ別FEM計算';
+    const label = `${cup}カップ目安（${source}）`;
+    preset.value = cup;
     range.title = preset.title = label;
     range.setAttribute('aria-valuetext',label);
-    note.textContent = preview ? '拡大' : other ? '推定' : '計算値';
-    note.parentElement.classList.toggle('estimated',!!(other || preview));
+    note.textContent = other ? '補間' : 'FEM';
+    note.parentElement.classList.toggle('estimated',!!other);
     if (reload) refresh();
   }
   const params = new URLSearchParams(location.search);
   const requested = cups.find(([letter]) => letter === params.get('cup'));
-  const initial = requested?.[2] ?? Number(params.get('preview'));
-  if (i===1 && (requested || (initial>=800 && initial<=3000 && initial%50===0))) {
-    range.value = tickAt(initial);
+  const legacy = Number(params.get('preview'));
+  if (i===1 && (requested || (legacy>=800 && legacy<=3000 && legacy%50===0))) {
+    range.value = requested?.[2] ?? 775+(legacy-800)/10;
     picks[0].value = picks[1].value;
   }
   update(false);
   range.oninput = () => update();
   preset.onchange = () => {
-    range.value = tickAt(cups.find(([letter]) => letter===preset.value)[2]);
+    range.value = cups.find(([letter]) => letter===preset.value)[2];
     update();
   };
 });
@@ -410,8 +412,7 @@ renderer.setAnimationLoop(now => {
   orbit.update();
   cam.aspect = width / height;
   // ジャンプは上下移動が約32 cm。胴固定のときだけ通常の倍率に戻す。
-  const largest = Math.max(...show.map(f => f?.preview ?? 770));
-  const zoom = 1 + .27*(largest-770)/2230;
+  const zoom = 1 + .18*Math.max(0,...ranges.map(r => (+r.value-770)/225));
   const framing = move.value === 'jump' && !$('#fix').checked ? 1.5 : 1;
   cam.fov = 2 * Math.atan(Math.tan(14 * rad) * zoom * Math.max(framing, .8 / cam.aspect)) / rad;
   // 操作欄の下に肩が収まるよう、各パネルの上に余白を取る。

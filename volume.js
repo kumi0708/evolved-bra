@@ -1,13 +1,29 @@
-// 走行データのうち、同じ型の隣り合う2サイズだけを補間する。
-const anchors = {s:310, m:515, l:770};
-export function interval(ml) {
-  for (const [key,value] of Object.entries(anchors)) {
-    if (ml === value) return {base:key, weight:0};
-  }
-  if (ml > anchors.l && ml <= 3000) return {base:'l', preview:ml, weight:0};
-  if (!(ml > anchors.s && ml < anchors.l)) throw new RangeError('範囲外の体積');
-  const other = ml < anchors.m ? 's' : 'l';
-  return {base:'m', other, weight:(ml-anchors.m)/(anchors[other]-anchors.m)};
+// cup_labels.py が出力する立位の胸囲差に最も近い区分。
+// [表示、区分の開始目盛、FEM計算済みの目盛、出力ディレクトリのキー]
+// 目盛は従来のスライダー位置のための値で、C以降は体積ではない。
+export const cups = [
+  ['AA',310,310,'s'], ['A',445,515,'m'], ['B',610,770,'l'],
+  ['C',775,785,'c'], ['D',800,805,'d'], ['E',820,830,'e'],
+  ['F',845,855,'f'], ['G',875,885,'g'], ['H',905,920,'h'],
+  ['I',940,955,'i'], ['J',980,995,'j']
+];
+
+export function cupAt(tick) {
+  return cups.findLast(([,start]) => tick >= start)[0];
+}
+
+// カップを直接選ぶ場合は、その体で計算したデータをそのまま使用する。
+// スライダーの中間目盛だけ、両隣の同じ型を同じ運動位相で補間する。
+export function interval(tick) {
+  const high = cups.findIndex(([, ,point]) => point>=tick);
+  if (high<0 || tick<cups[0][2]) throw new RangeError('範囲外の目盛');
+  const [, ,end,right] = cups[high];
+  if (end===tick) return {base:right,weight:0};
+  const [, ,start,left] = cups[high-1];
+  const w = (tick-start)/(end-start);
+  // 小〜中の普通のブラの帯は、従来通り中の格子で描く。
+  if (right==='m') return {base:right,other:left,weight:1-w};
+  return {base:left,other:right,weight:w};
 }
 
 // 普通のブラはカップの下をくり抜くため、帯の各行で残る頂点が異なる。
@@ -114,51 +130,4 @@ export function interpolate(a,b,w,ns) {
     },
     render(studio) { a.render(studio); }
   };
-}
-
-// 770 mL より上は形状の例示のみ。体表と衣服に同じ連続変形をかける。
-// 胸郭からの距離に応じて広げ、肩・背面・腹部に向かって変形を消す。
-export function previewSize(figure,ml) {
-  const amount = Math.cbrt(ml/anchors.l)-1;
-  function smooth(x) {
-    const t = Math.max(0,Math.min(1,x));
-    return t*t*(3-2*t);
-  }
-  function expand(points) {
-    for (let i=0; i<points.length; i+=3) {
-      const x=points[i], y=points[i+1], z=points[i+2];
-      if (z<=.012 || y<-.15 || y>.15) continue;
-      const height = 1-smooth((Math.abs(y)-.05)/.10);
-      const distance = Math.hypot(x*.70,z);
-      const influence = height*smooth((z-.012)/.07)*smooth((distance-.101)/.069);
-      const factor = amount*influence;
-      points[i] += factor*x*.42;
-      points[i+1] += factor*(y*.54-.061);
-      points[i+2] += factor*(.066+.94*Math.max(0,z-.09));
-    }
-  }
-  return {
-    c:figure.c, preview:ml,
-    at(t,fix,move) {
-      figure.at(t,fix,move);
-      expand(figure.skin.array);
-      if (figure.cloth) expand(figure.cloth.array);
-    },
-    render(studio) { figure.render(studio); }
-  };
-}
-
-// 通常域は5 mL刻み。拡大域だけ刻みを広げてスライダーの精度を保つ。
-export const volumeAt = tick => tick<=770 ? tick : 800+(tick-775)*10;
-export const tickAt = ml => ml<=770 ? ml : 775+(ml-800)/10;
-
-// cup_labels.py で求めたモデル固有の区切り。代表値には計算済みの3点を優先する。
-// [カップ、最小目盛の体積、メニュー選択時の代表値]
-export const cups = [
-  ['AA',310,310], ['A',445,515], ['B',610,770], ['C',800,900],
-  ['D',1000,1100], ['E',1250,1350], ['F',1500,1600], ['G',1750,1900],
-  ['H',2100,2250], ['I',2400,2600], ['J',2800,3000]
-];
-export function cupAt(ml) {
-  return cups.findLast(([,start]) => ml >= start)[0];
 }
