@@ -16,33 +16,36 @@ def girth(front, back, y):
     outline = np.column_stack((np.r_[p[:,0],r*np.sin(t)],np.r_[p[:,2],r*np.cos(t)]))
     return ConvexHull(outline).area*100
 
-def preview(grid, ml):
-    # web/volume.js の previewSize と同じ前面の変形
-    x,y,z = grid.T
-    height = 1-M.smooth((abs(y)-.05)/.10)
-    w = (np.cbrt(ml/770)-1)*height*M.smooth((z-.012)/.07)*M.smooth((np.hypot(x*.70,z)-.101)/.069)
-    return np.array([x+w*x*.42, y+w*(y*.54-.061), z+w*(.066+.94*np.maximum(0,z-.09))]).T
+# 旧ビューアのスライダーの位置を保つための目盛。C以降の値は体積を表さない。
+TICKS = dict(s=310, m=515, l=770, c=785, d=805, e=830, f=855, g=885, h=920, i=955, j=995)
 
-def main():
+
+def verify():
     back = json.loads((Path(__file__).parent / "web/data/body.json").read_text("utf8"))["back"]
-    grids = []
-    for key in ["s","m","l"]:
-        M.set_size(key)
-        grids.append(M.Body().stand[-M.NX*M.NY:].reshape(M.NY,M.NX,3))
-    under = girth(grids[-1],back,-.11)
+    M.set_side()
+    grids = {}
+    for size, tick in TICKS.items():
+        M.set_size(size)
+        grids[tick] = M.Body().skin0
+    under = girth(grids[TICKS["l"]], back, -.11)
     print(f"Under {under:.2f} cm")
     previous = None
-    for ml in [*range(310,771,5),*range(800,3001,50)]:
-        if ml<=770:
-            other, end = (grids[0],310) if ml<515 else (grids[2],770)
-            grid = grids[1]+(other-grids[1])*(ml-515)/(end-515)
+    for tick in range(310, 996, 5):
+        if tick in grids:
+            grid = grids[tick]
         else:
-            grid = preview(grids[-1],ml)
-        top = max(girth(grid,back,y) for y in np.arange(-.115,.061,.003))
-        cup = max(0,round((top-under-7.5)/2.5))
-        if previous!=cup or ml in (515,770,3000):
-            print(ml, round(top-under,2), "AA" if cup==0 else chr(64+cup))
+            low = max(k for k in grids if k < tick)
+            high = min(k for k in grids if k > tick)
+            grid = grids[low] + (grids[high]-grids[low]) * ((tick-low)/(high-low))
+        top = max(girth(grid, back, y) for y in np.arange(-.115, .061, .003))
+        diff = top-under
+        cup = max(0, round((diff-7.5)/2.5))
+        if previous != cup or tick in grids:
+            print(tick, round(diff, 2), "AA" if cup == 0 else chr(64+cup), "*" if tick in grids else "")
+        if tick in grids and list(grids).index(tick) != cup:
+            raise ValueError(f"カップの目安と胸囲差が一致しません: {tick}")
         previous = cup
 
-if __name__=="__main__":
-    main()
+
+if __name__ == "__main__":
+    verify()

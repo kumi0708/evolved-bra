@@ -5,7 +5,7 @@
   python export.py --log runs/sports.jsonl --id 40 --name my_bra      自分で探した型
 
 数値は results/six_moves.json に、立体は web/data/moves/ に入る。立体は python serve.py で見る。
-体は、胸の大きさを --size s/m/l で指定（既定は l）・左が 13 % 大きい1人分（体の番号 11）、細かい網目。
+体は、胸の大きさを --size s/m/l/c/d/e/f/g/h/i/j で指定（既定は l）・左が 13 % 大きい1人分（体の番号 11）、細かい網目。
 """
 import argparse, json, time
 from pathlib import Path
@@ -31,6 +31,8 @@ class Show(multi.Scene):
 
 def write(name, c, fr, off):
     """体の中の節点を除き、皮膚・布・肩ひもの節点だけを残す"""
+    if not np.isfinite(fr).all() or np.max(np.abs(fr[:, off:])) > .35:
+        raise FloatingPointError(f"{name}: 表示範囲外の座標")
     OUT.mkdir(parents=True, exist_ok=True)
     c = dict(c, period=2 * M.STEP_T, frames=M.FPS_STRIDE // EVERY, nodes=fr.shape[1] - off)
     (OUT / f"{name}.json").write_text(json.dumps(c, ensure_ascii=False, default=float), "utf8")
@@ -75,7 +77,7 @@ def wear(lab, key, label, e, save=True):
 def main():
     global OUT
     ap = argparse.ArgumentParser()
-    ap.add_argument("--size", choices=M.SIZES, default="l", help="胸の大きさ（s 小、m 中、l 大）")
+    ap.add_argument("--size", choices=M.SIZES, default="l", help="胸の大きさ（s 小、m 中、l 大、c〜j 追加カップ）")
     ap.add_argument("--only", nargs="*", choices=list(LABEL)[1:], help="着せる型（省略すると4つ全部）")
     ap.add_argument("--moves", nargs="*", choices=list(M.MOVES), default=SIX)
     ap.add_argument("--log", type=Path, help="自分の学習の記録")
@@ -93,6 +95,8 @@ def main():
         P = {f"{k}_{n}": e for k in ("sports", "regular") for n, e in pick(k).items()}
         use = {n: P[n] for n in a.only or list(LABEL)[1:]}
     t0 = time.time()
+    # 大きい形状の陽解法を安定させる。出力の時間と運動の周期は変えない。
+    multi.DT_SCALE = .25 if a.size in ("i", "j") else .5 if a.size in ("g", "h") else 1.
     lab = Show("11", a.moves, ("normal",), False, a.size)
     print(f"体の準備 {time.time() - t0:.0f} 秒", flush=True)
     if not a.no_view:

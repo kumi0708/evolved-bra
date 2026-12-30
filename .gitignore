@@ -4,7 +4,7 @@ cache/
 runs/
 results/last_export.json
 makehuman/
-# 作り直せる立体（大は記事の6運動、小と中は走行を同梱）
+# 作り直せる立体（大とC〜Jは6運動、小・中は走行を同梱）
 web/data/*
 !web/data/body.json
 !web/data/info.json
@@ -24,11 +24,21 @@ web/data/moves/*
 !web/data/moves/*-fast.bin
 !web/data/moves/*-jump.json
 !web/data/moves/*-jump.bin
-!web/data/[sm]/
-web/data/[sm]/*
-!web/data/[sm]/moves/
-web/data/[sm]/moves/*
-!web/data/[sm]/moves/index.json
-!web/data/[sm]/moves/*-run.json
-!web/data/[sm]/moves/*-run.bin
+!web/data/[smc-j]/
+web/data/[smc-j]/*
+!web/data/[smc-j]/moves/
+web/data/[smc-j]/moves/*
+!web/data/[smc-j]/moves/index.json
+!web/data/[smc-j]/moves/*-run.json
+!web/data/[smc-j]/moves/*-run.bin
 !web/data/six_moves.json
+!web/data/[c-j]/moves/*-walk.json
+!web/data/[c-j]/moves/*-walk.bin
+!web/data/[c-j]/moves/*-up.json
+!web/data/[c-j]/moves/*-up.bin
+!web/data/[c-j]/moves/*-down.json
+!web/data/[c-j]/moves/*-down.bin
+!web/data/[c-j]/moves/*-fast.json
+!web/data/[c-j]/moves/*-fast.bin
+!web/data/[c-j]/moves/*-jump.json
+!web/data/[c-j]/moves/*-jump.bin
