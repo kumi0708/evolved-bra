@@ -17,6 +17,7 @@
 #include "UnrealClient.h"
 #include "FemCheck.h"
 #include "Nonlinear.h"
+#include "Runner.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,EvolvedBra,"EvolvedBra");
 
@@ -45,6 +46,7 @@ struct FStoredPose { float X,Y,Z,I,J,K,W; };
 struct FBodyData {
     TArray<FVector3f> Base;
     TArray<int32> Shoulders;
+    TBitArray<> Arm;
     static int32 Bin(float X){return FMath::Clamp(FMath::FloorToInt(X*100)+32,0,63);}
     TArray<int32> Tri;
     TArray<FLink> Links;
@@ -60,6 +62,19 @@ struct FBodyData {
                 V.X*=K;V.Z*=K;V.Y=.205f;
             }
             if(V.Y>.025f&&FMath::Abs(V.X)>.035f)Shoulders.Add(i);
+        }
+        // Follow the two open arm loops, stopping at the shoulder.
+        Arm.Init(false,Base.Num());
+        for(int i=Base.Num()-880;i<Base.Num();i++)Arm[i]=true;
+        bool Changed=true;
+        while(Changed){
+            Changed=false;
+            for(int i=0;i<Tri.Num();i+=3)for(int k=0;k<3;k++){
+                int a=Tri[i+k],b=Tri[i+(k+1)%3];
+                if(a<Base.Num()&&b<Base.Num()&&Arm[a]&&!Arm[b]&&Base[b].Y<.071f&&FMath::Abs(Base[b].X)>.125f){
+                    Arm[b]=true;Changed=true;
+                }
+            }
         }
         for(auto L:Links)if(!Base.IsValidIndex(int(L.Vertex))||L.Node<0||L.Node+76>=4125)return false;
         return true;
@@ -103,6 +118,7 @@ struct FNativeRun {
     }
 };
 struct FPanel {
+    FRunner Runner;
     TArray<int32> Bins[64];
     int32 Design=1,Size=0;
     UProceduralMeshComponent* Mesh=nullptr;
@@ -201,7 +217,7 @@ struct FPanel {
         UE_LOG(LogTemp,Display,TEXT("Native mesh %s: %d vertices %d triangles"),*Suffix,N,Indices.Num()/3);
         return true;
     }
-    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side){
+    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side,float Gait,int Move){
         bool Live=Run&&Run->Points.Num()==Offset.Num();
         int N=Body.Base.Num();
         float Frame=Phase*Chest.Num()+Chest.Num()-1;
@@ -259,7 +275,7 @@ struct FPanel {
                 if(K<=0)continue;
                 Total+=K*K*K;Sum+=K*K*K*Along;
             }
-            if(Total>.025f)V+=D*FMath::Clamp(Sum/Total+.006f-Radius,0.f,.028f)*FMath::SmoothStep(.035f,.061f,V.Y);
+            if(Total>.025f)V+=D*FMath::Clamp(Sum/Total+.007f-Radius,0.f,.028f)*FMath::SmoothStep(.035f,.061f,V.Y);
             // The rendered transition to the collarbone also follows the skin
             // patch. Use that boundary as a second, front-facing clearance.
             if(V.Z>.04f&&V.Y<.135f){
@@ -267,17 +283,37 @@ struct FPanel {
                 for(int j:Nearby){
                     auto S=Local[j];
                     float Dist=FMath::Square(S.X-V.X)+FMath::Square(S.Y-V.Y);
-                    if(Dist<.0004f)Front=FMath::Max(Front,S.Z+.008f-65*Dist);
+                    if(Dist<.0004f)Front=FMath::Max(Front,S.Z+.011f-58*Dist);
                 }
                 V.Z+=FMath::Min(.022f,Front-V.Z)*FMath::SmoothStep(.035f,.055f,V.Y)
                     *(1-FMath::SmoothStep(.108f,.135f,V.Y));
             }
         }
+        // Keep the display straps clear of the upper edge of the deformed skin.
+        for(int j=N+4125;j<Local.Num();j++){
+            auto& v=Local[j];
+            if(v.Z>.05f && v.Y>.02f && v.Y<.14f)
+                v.Z+=.0045f*FMath::SmoothStep(.02f,.052f,v.Y)*(1-FMath::SmoothStep(.09f,.14f,v.Y));
+        }
         auto Rotation=ViewAngle.Quaternion();
+        bool Full=!Runner.Bind.IsEmpty();
+        float Framing=41.f-40.f*FMath::SmoothStep(.355f,.76f,Zoom);
+        if(Full){
+            Runner.Pose(Mesh,Rotation,Framing,Gait,Move,Fixed?FQuat4f::Identity:Q,Fixed?FVector3f::ZeroVector:P*100,Design==0||Analysis);
+            for(int j=0;j<N;j++){
+                auto& v=Local[j];
+                if(Body.Arm[j]){
+                    v=Runner.ShoulderPatch(v);
+                }else if(v.Y<-.172f){
+                    float t=FMath::SmoothStep(-.27f,-.172f,v.Y);
+                    v.X*=t;v.Z*=t;v.Y=FMath::Max(v.Y,-.257f);
+                }
+            }
+        }
         for(int i=0;i<Local.Num();i++){
             auto V=Local[i];
             if(!Fixed)V=Q.RotateVector(V)+P;
-            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+.068f)*100);
+            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+(Full?Framing*.01f:.068f))*100);
             Normals[i]=FVector::ZeroVector;
         }
         for(int i=0;i<Indices.Num();i+=3){
@@ -314,7 +350,7 @@ struct FLabView {
     FPanel Panels[2];
     ACameraActor* Camera=nullptr;
     int Move=0;
-    float Phase=0,Speed=.25f,Yaw=-18,Pitch=0,Zoom=1.60f,LastX=0,LastY=0;
+    float Phase=0,Speed=.25f,Yaw=-23,Pitch=0,Zoom=.338f,LastX=0,LastY=0;
     bool Play=true,Fixed=false,Heat=false,Live=false,Ready=false,Dragging=false,Seeking=false;
     void Reload(){
         Live=false;
@@ -558,6 +594,8 @@ void ALabHUD::BeginPlay(){
         Panel.Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Panel.Mesh->RegisterComponent();
         Panel.Mesh->SetMaterial(0,Material);
+        Panel.Mesh->SetMaterial(1,Material);
+        if(!Panel.Runner.Init())L.Zoom=1.6f;
     }
     L.Reload();
     if(FParse::Param(FCommandLine::Get(),TEXT("VerifyFem"))){
@@ -601,6 +639,32 @@ void ALabHUD::DrawHUD(){
         return;
     }
     if(L.Verification.IsValid()&&L.Verification.IsReady())FPlatformMisc::RequestExit(false);
+    // Deterministic 50 Hz capture: one 720 ms stride at each camera angle.
+    // Explicit phase sampling makes the recording independent of render load.
+    if(FParse::Param(FCommandLine::Get(),TEXT("RunnerClip"))&&L.Mode==0){
+        static int32 Frame=-12;
+        if(Frame>=108){FPlatformMisc::RequestExit(false);return;}
+        L.Play=false;
+        L.Speed=1;
+        int Shot=FMath::Max(0,Frame)/36;
+        L.Phase=FMath::Max(0,Frame)%36/36.f;
+        L.Yaw=Shot==2?-12.f:Shot==1?83.f:-28.f;
+        L.Zoom=Shot==2?.705f:.338f;
+        if(Frame>=0)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Gait%03d.png"),Frame),false,false);
+        ++Frame;
+    }
+    // Reproducible replay poses for checking the contact, flight and portrait views.
+    if(FParse::Param(FCommandLine::Get(),TEXT("RunnerShots"))&&L.Mode==0){
+        static int32 TestFrame=0;
+        L.Play=false;
+        int32 Index=TestFrame/16;
+        if(Index>=5){FPlatformMisc::RequestExit(false);return;}
+        L.Phase=Index==4?.16f:.03f+.17f*Index;
+        L.Yaw=Index==4?-9:Index==3?85:-26;
+        L.Zoom=Index==4?.73f:.338f;
+        if(TestFrame%16==13)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Runner%d.png"),Index),false,false);
+        ++TestFrame;
+    }
     static int32 ScreenshotFrame=0;
     if(FParse::Param(FCommandLine::Get(),TEXT("LabShot"))){
         ++ScreenshotFrame;
@@ -630,7 +694,8 @@ void ALabHUD::DrawHUD(){
     Box(0,64,W,61,FLinearColor(.009f,.017f,.029f));
     Box(0,0,W,64,Ink);Box(W/2-1,64,2,H-138,Ink);
     Text(TEXT("evolved"),25,14,White,1.85f); Text(TEXT("bra"),134,14,Accent,1.85f);
-    Text(TEXT("MOTION LAB    /    UE5"),221,22,Muted);
+    if(Button(TEXT("全身"),221,13,92,L.Zoom<.5f))L.Zoom=.338f;
+    if(Button(TEXT("上半身"),322,13,105,L.Zoom>=.5f))L.Zoom=.73f;
     if(Button(TEXT("硬さ解析"),W-428,13,118,L.Heat))L.Heat=!L.Heat;
     if(Button(TEXT("胴を固定"),W-297,13,118,L.Fixed))L.Fixed=!L.Fixed;
     if(Button(L.Mode==3?TEXT("GPU 再計算"):TEXT("GPU FEM"),W-826,13,124,L.Mode==2))L.SetMode(2);
@@ -665,7 +730,7 @@ void ALabHUD::DrawHUD(){
     if(!Held){L.Dragging=false;L.Seeking=false;}
     if(L.Dragging&&!Press){L.Yaw+=(X-L.LastX)*.45f;L.Pitch=FMath::Clamp(L.Pitch+(Y-L.LastY)*.35f,-70.f,70.f);}
     L.LastX=X;L.LastY=Y;
-    L.Zoom=FMath::Clamp(L.Zoom+PlayerOwner->GetInputAnalogKeyState(EKeys::MouseWheelAxis)*.1f,.6f,2.4f);
+    L.Zoom=FMath::Clamp(L.Zoom+PlayerOwner->GetInputAnalogKeyState(EKeys::MouseWheelAxis)*.055f,.22f,2.4f);
     if(!L.Live){
         if(L.Seeking){L.Phase=FMath::Clamp((X-710)/(W-975),0.f,1.f);L.Play=false;}
         else if(L.Play){
@@ -695,7 +760,10 @@ void ALabHUD::DrawHUD(){
     }
     for(int i=0;i<2;i++){
         auto& Panel=L.Panels[i];
-        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1);
+        float Gait=L.Phase;
+        if(L.Mode==2)Gait=float(L.Frame.Step)/FMath::Max(1,L.Motion.Num()-1);
+        if(L.Mode==1&&Panel.Run)Gait=Panel.Run->Steps*.00004f/Panel.Stats[0];
+        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1,Gait,L.Move);
         float A=W*(i+.5f)/2;
         const auto& S=Panel.Stats;
         FString Line;

@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
   "EngineAssociation": "5.9",
-  "Plugins": [{"Name":"ProceduralMeshComponent","Enabled":true}],
+  "Plugins": [{"Name":"MetaHumanCharacter","Enabled":true},{"Name":"ProceduralMeshComponent","Enabled":true}],
   "Modules": [
     {
       "Name": "LabCompute",

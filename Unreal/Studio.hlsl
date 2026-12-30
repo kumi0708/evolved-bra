@@ -1,10 +1,12 @@
 // Studio lighting in camera space. Coord and Detail.x are undeformed metres.
-if (Detail.y > 3.5) {
+if (Detail.y > 3.5 && Detail.y < 4.5) {
     float2 p = Coord;
     float2 d = float2(abs(p.x)-0.50,p.y-0.06);
     float glow = exp(-5.5*dot(d,d));
     float strip = exp(-120*pow(abs(abs(p.x)-.81),2))*.025;
-    return float3(.008,.014,.027)+float3(.115,.175,.235)*glow+strip*float3(.4,.7,1);
+    float shade=exp(-dot(float2(d.x*5.6,(p.y+.344)*45),float2(d.x*5.6,(p.y+.344)*45)));
+    float3 bg=float3(.008,.014,.027)+float3(.115,.175,.235)*glow+strip*float3(.4,.7,1);
+    return bg*(1-.83*shade);
 }
 float3 V = normalize(EyeDir);
 float3 N = normalize(SurfaceN);
@@ -14,7 +16,7 @@ float3 R=normalize(float3(.34,.93,.44));
 float key=saturate(dot(N,K)*.82+.18);
 float edge=saturate(dot(N,R));
 float rim=pow(1-saturate(dot(N,V)),3);
-if (Detail.y>2.5) return Tint.rgb*(.47+.64*key);
+if (Detail.y>2.5 && Detail.y<3.5) return Tint.rgb*(.47+.64*key);
 // Object-space noise stays attached to the moving material. No screen-space grain.
 struct FGrain {
     float hash(float2 a) {
@@ -32,8 +34,40 @@ struct FGrain {
 FGrain grain;
 float2 mm=(Coord+Detail.x*float2(.49,.32))*1000;
 float footprint=max(length(ddx(mm)),length(ddy(mm)));
-if(Detail.y>1.5 && Detail.y<1.96) {
-    float occlusion=saturate((Detail.y-1.6)/.3);
+float3 restCM=float3(Coord,Detail.x)*100;
+float sx=abs(restCM.x), h=restCM.y, z=restCM.z;
+float3 halfDir=normalize(V+K);
+float shine=pow(saturate(dot(N,halfDir)),32);
+if(Detail.y>8.5){
+    float2 e=float2(sx-3.28,h-160.58);
+    float iris=length(e);
+    float3 eye=lerp(float3(.075,.031,.013),float3(.49,.40,.34),smoothstep(.66,.77,iris));
+    eye*=.09+.91*smoothstep(.19,.31,iris);
+    eye*=1-.65*smoothstep(.02,.45,e.y);
+    eye+=.62*(1-smoothstep(.04,.16,length(e-float2(.14,.16))));
+    return eye*(.5+.6*key)+shine*.5;
+}
+if(Detail.y>7.5){
+    float sole=1-smoothstep(1.2,1.65,h);
+    float band=smoothstep(.48,.8,cos((z-h)*1.74))*smoothstep(2,3,h)*(1-smoothstep(7,9,h))*(1-smoothstep(4,6,abs(z-4)));
+    return lerp(float3(.045,.055,.086)+band*float3(.28,.78,.67),float3(.83,.85,.9),sole)*(.28+key)+rim*.3;
+}
+if(Detail.y>6.5){
+    float strands=grain.noise(Coord*float2(231,6))+.46*grain.noise(Coord*float2(533,15));
+    float3 dark=float3(.036,.015,.009)*(1+.87*strands);
+    float glint=pow(saturate(dot(N,halfDir)),13)*(.14+.15*strands);
+    return dark*(.32+key*2.1)+glint*float3(1,.79,.59)+(.21*rim+.17*pow(edge,4))*float3(.81,.83,1);
+}
+if(Detail.y>5.5){
+    float tape=(1-smoothstep(.08,.24,abs(h-21.0)))*smoothstep(12,13,sx);
+    float cuff=1-smoothstep(.27,.6,abs(h-98));
+    float3 pant=float3(.026,.033,.056)*(1+.16*grain.noise(mm*.37));
+    pant+=tape*float3(.10,.26,.25)+cuff*.13;
+    return pant*(.4+key*1.45)+shine*.042+rim*float3(.12,.16,.21)+pow(edge,4)*.07;
+}
+bool face=Detail.y>4.5;
+if(face || (Detail.y>1.5 && Detail.y<1.96)) {
+    float occlusion=face?0:saturate((Detail.y-1.6)/.3);
     float pigment=grain.noise(mm*.043)+.48*grain.noise(mm*.145);
     float red=grain.noise(mm*.082+17);
     float micro=grain.noise(mm*1.54)*saturate(1.6-footprint);
@@ -45,6 +79,21 @@ if(Detail.y>1.5 && Detail.y<1.96) {
         (1-smoothstep(.025,.085+footprint*.07,length(spot)));
     float3 skin=float3(.615,.294,.169)*(1+.106*pigment+.062*micro+.055*pores-.29*freckles);
     skin*=1+float3(.036,-.084,-.10)*red;
+    if(face && z>5){
+        float brow=162.10-.18*(sx-3.2)*(sx-3.2)+.1*(sx-3.2);
+        float mask=smoothstep(.75,1.55,sx)*(1-smoothstep(4.3,5.65,sx));
+        float arch=1-smoothstep(.105,.37,abs(h-brow+grain.noise(mm*.38)*.1));
+        skin=lerp(skin,float3(.11,.044,.022),mask*arch);
+        float eyeshadow=length(float2((sx-3)*.54,(h-160.5)*.87));
+        skin*=1-.43*(1-smoothstep(.4,1.15,eyeshadow));
+        float lid=160.81-.14*(sx-3.2)*(sx-3.2);
+        skin*=1-.7*mask*(1-smoothstep(.035,.17,abs(h-lid)));
+        skin*=1+float3(.04,-.11,-.085)*saturate(1-length(float2((sx-4.5)*.42,(h-157.8)*.65)));
+        float mouth=153.85+.12*sx+.15*cos(3.4*sx);
+        float lip=length(float2(sx*.425,(h-mouth)*1.32));
+        skin=lerp(skin,float3(.42,.088,.078),1-smoothstep(.7,1.18,lip));
+        skin*=1-.48*(1-smoothstep(.035,.18,abs(h-153.9-.12*sx)))*(1-smoothstep(1.9,2.45,sx));
+    }
     // A broader diffuse lobe in red approximates light scattered below the surface.
     float ndl=dot(N,K);
     float3 wrap=float3(.54,.35,.28);
