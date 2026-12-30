@@ -10,6 +10,8 @@ class ALabMode : public AGameModeBase
     GENERATED_BODY()
 public:
     ALabMode();
+    UFUNCTION(BlueprintCallable, Category="Runner")
+    static bool BakeRunner();
 };
 
 UCLASS()

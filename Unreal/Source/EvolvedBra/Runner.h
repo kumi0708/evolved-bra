@@ -1,5 +1,7 @@
 #pragma once
 #include "Engine/SkeletalMesh.h"
+#include "Serialization/MemoryReader.h"
+#include "Misc/FileHelper.h"
 #if WITH_EDITOR
 #include "Rendering/SkeletalMeshModel.h"
 #include "Rendering/SkeletalMeshLODModel.h"
@@ -85,8 +87,91 @@ struct FRunner {
             Tri.Append({i,j,i+1,i+1,j,j+1});
         }
     }
+    struct Response { V Blink, Breath, Effort; };
+    int FaceStart=0;
+    TArray<Response> Reactions;
+    bool LoadCreator(){
+        TArray<uint8> Bytes;
+        if(!FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectSavedDir()/TEXT("Rin.bin"))))return false;
+        FMemoryReader R(Bytes);
+        uint32 Version=0;
+        int32 Sections=0;
+        R<<Version<<Sections;
+        if(Version!=0x52494E32||Sections<1||Sections>32)return false;
+        FaceStart=Bind.Num();
+        auto Map=[](V p){return V(p.X,p.Z,p.Y);};
+        for(int j=0;j<Sections;j++){
+            int Type=0,Count=0;
+            R<<Type<<Count;
+            if(Count<0||Count>100000||R.IsError())return false;
+            int First=Bind.Num();
+            for(int i=0;i<Count;i++){
+                V p,blink,breath,effort;
+                R<<p<<blink<<breath<<effort;
+                if(R.IsError())return false;
+                if(!Type)continue;
+                // Place the eyes on the lab's neutral sight line.
+                V v=Map(p)-V(0,7.1f,1.1f);
+                Add(v,Type==1?Head:Eye,Type==1?5:9);
+                // Align the existing lip pigment with the Creator lip seam.
+                if(Type==1)UV.Last().Y+=.015f*(1-Ramp(153.6f,157.f,v.Y));
+                Reactions.Add(Response{Map(blink),Map(breath),Map(effort)});
+            }
+            int Indices=0;
+            R<<Indices;
+            if(Indices<0||Indices>600000||Indices%3)return false;
+            for(int t=0;t<Indices;t+=3){
+                int a=0,b=0,c=0;R<<a<<b<<c;
+                if(R.IsError()||FMath::Min3(a,b,c)<0||FMath::Max3(a,b,c)>=Count)return false;
+                if(Type && FMath::Min3(Bind[First+a].P.Y,Bind[First+b].P.Y,Bind[First+c].P.Y)>=139)
+                    Tri.Append({First+a,First+b,First+c});
+            }
+        }
+        int Curves=0; R<<Curves;
+        if(Reactions.IsEmpty()||Curves<1||Curves>5000)return false;
+        // Render a deterministic subset of the Creator Groom as two-sided
+        // ribbons. Keep the bound roots fixed and free only the low ponytail.
+        for(int k=0;k<Curves;k++){
+            int n=0;R<<n;
+            if(n<2||n>16)return false;
+            V curve[16];
+            for(int j=0;j<n;j++){
+                V p;R<<p;
+                if(R.IsError())return false;
+                curve[j]=V(p.X*1.07f,p.Z+12.55f,p.Y*1.1f-.3f);
+            }
+            if(k%2 && curve[n-1].Y>158)continue;
+            int first=Bind.Num();
+            V prior=V::ZeroVector;
+            for(int j=0;j<n;j++){
+                float t=float(j)/(n-1);
+                V p=curve[j],dir=curve[FMath::Min(j+1,n-1)]-curve[FMath::Max(j-1,0)];
+                float w=Ramp(0.f,1.f,t)*Ramp(0.f,11.f,161.8f-p.Y)*Ramp(6.f,9.f,-p.Z);
+                V radial=p-V(0,162,1);
+                if(w>.01f)radial=V(p.X,.25f,p.Z+10);
+                V across=(dir^radial).GetSafeNormal();
+                if((prior|across)<0)across=-across;
+                prior=across;
+                float width=(.19f+.055f*FMath::Sin(k*2.7f))*(1-.89f*t*t);
+                for(float side:{-1.f,1.f}){
+                    Add(p+side*width*across,Hair,7,w);
+                    UV.Last()=FVector2D(k*.043f+side*.002f,t);
+                }
+            }
+            Grid(first,n-1,1);
+        }
+        UE_LOG(LogTemp,Display,TEXT("Creator Rin: %d rig vertices, %d Groom source curves"),Reactions.Num(),Curves);
+        return !R.IsError();
+    }
     bool Init(){
-        if(!Import(false)||!Import(true)){Bind.Reset();Tri.Reset();return false;}
+        if(!Import(false)){Bind.Reset();Tri.Reset();return false;}
+        int BodyVerts=Bind.Num(),BodyIndices=Tri.Num();
+        bool Creator=LoadCreator();
+        if(!Creator){
+            Bind.SetNum(BodyVerts);UV.SetNum(BodyVerts);Tag.SetNum(BodyVerts);Color.SetNum(BodyVerts);
+            Tri.SetNum(BodyIndices);Reactions.Reset();
+            if(!Import(true)){Bind.Reset();Tri.Reset();return false;}
+        }
         // Swept cap, tie and tapered locks. The scalp is anchored to the head;
         // only the ponytail receives phase-delayed secondary motion.
         int first=Bind.Num();
@@ -94,12 +179,13 @@ struct FRunner {
             float a=2*PI*i/80, c=FMath::Cos(a),s=FMath::Sin(a);
             float b=(.002f+.998f*j/20)*(1.86f-.68f*c-.11f*c*c+.04f*FMath::Cos(5*a));
             float r=FMath::Sin(b);
-            Add(V(8.66f*r*s,161.6f+11.6f*FMath::Cos(b),1.1f+11.7f*r*c),Hair,7);
+            float undercoat=Creator?.96f:1.f;
+            Add(V(8.66f*r*s*undercoat,161.6f+11.6f*FMath::Cos(b)*undercoat,1.1f+11.7f*r*c*undercoat),Hair,7);
             UV.Last()=FVector2D(i/80.,j/20.);
         }
         Grid(first,20,80);
         FRandomStream rng(97);
-        for(int strand=0;strand<48;strand++){
+        for(int strand=0;strand<(Creator?0:48);strand++){
             first=Bind.Num();
             float angle=strand*2.4f,spread=rng.FRandRange(.1f,1),len=rng.FRandRange(18,26);
             for(int j=0;j<=16;j++)for(int i=0;i<=7;i++){
@@ -130,7 +216,7 @@ struct FRunner {
         V shoulder,elbow,hip,knee,ankle,upper,lower,thigh,calf,foot;
         Q arm,fore,leg,shin,shoe;
     };
-    void Pose(UProceduralMeshComponent* mesh,const FQuat& view,float framing,float phase,int move,Q chest,V shift,bool mannequin){
+    void Pose(UProceduralMeshComponent* mesh,const FQuat& view,float framing,float phase,float seconds,int move,Q chest,V shift,bool mannequin){
         if(Bind.IsEmpty())return;
         // Midstance occurs at the two minima of the FEM chest trajectory.
         const float a=phase*2*PI, offset=move==3?1.57f:2.16f;
@@ -188,6 +274,11 @@ struct FRunner {
         }
         V neck=chest.RotateVector(V(0,16,0))+shift;
         Q head=Q::Slerp(Q::Identity,chest,.32f);
+        // A blink closes faster than it opens. Breathing spans multiple steps.
+        float cycle=FMath::Fmod(seconds+2.56f,3.61f);
+        float blink=Ramp(0,.055f,cycle)*(1-Ramp(.061f,.16f,cycle));
+        float breath=(.52f+.39f*FMath::Sin(2*PI*seconds/2.47f)+.05f*FMath::Sin(2*a))*power;
+        float effort=(.54f+.16f*FMath::Sin(2*a-.4f)+.2f*breath)*power;
         for(int i=0;i<Bind.Num();i++){
             const auto& b=Bind[i];V p=b.P,v;
             float s=p.X>=0?1.f:-1.f;
@@ -221,6 +312,19 @@ struct FRunner {
                 }
                 if(b.Kind==Leg)Tag[i].Y=p.Y<9?8:6;
             }else{
+                if(Reactions.IsValidIndex(i-FaceStart)){
+                    auto& f=Reactions[i-FaceStart];
+                    p+=f.Blink*blink+f.Breath*breath+f.Effort*effort;
+                }
+                if(b.Kind==Hair && b.Weight>0){
+                    // Length-preserving angular response about the hair tie.
+                    // The distal strands lag the lateral and vertical impulses.
+                    float w=b.Weight;
+                    V tie(0,161.7f,-9.1f);
+                    Q sway(V(0,0,1),.37f*power*w*FMath::Sin(a-1.1f*w));
+                    Q lift(V(1,0,0),power*w*(.47f+.27f*FMath::Sin(2*a-1.8f*w)));
+                    p=tie+(sway*lift).RotateVector(p-tie);
+                }
                 if(b.Kind==Tail){
                     float w=b.Weight;
                     p.X+=w*6*FMath::Sin(a-2*w);p.Y+=w*4*FMath::Sin(2*a-2.8f*w);

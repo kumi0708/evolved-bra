@@ -10,11 +10,17 @@
 
 ![UE5 での走行比較](Studio.png)
 
-[走行動画を見る（MP4、50 fps）](Runner.mp4)　記録再生の1周期を角度ごとに繰り返した映像です。GPU FEM の実時間性能を示す映像ではありません。
+[走行動画を見る（MP4、50 fps）](Runner.mp4)　記録した FEM の走行周期を繰り返しながら、全身、横顔、表情と髪の動きを順に映しています。50 fps は動画の再生速度で、GPU FEM の実測性能は示していません。
 
-UE5.9 の MetaHuman Creator プラグインを使用します。起動時に UE エディタから標準メッシュ `SKM_Face` と `SKM_Body` を読み込み、顔・手足と、シミュレーションで変形する胴体・衣装を組み合わせます。メッシュの取得にエディタ専用データが必要です。配布用のパッケージでは全身表示を利用できません。
+### MetaHuman Creator と表情
 
-髪は独自のポニーテール形状で、毛先に遅れを付けて動かします。顔は固定表情です。MetaHuman Creator でアセンブルしたキャラクター、表情リグ、Groom は含まれません。プラグインのメッシュデータはリポジトリに同梱していません。
+UE5.9 の MetaHuman Creator と追加コンテンツ「MetaHuman Creator Core Data」を使用します。初回の起動時に [CreateRunner.py](CreateRunner.py) が Aoi プリセットから編集可能な `/Game/RunnerCreator/MH_Rin` を作り、Low Ponytail の Groom を割り当てます。編集後は UE エディタで保存してから再起動してください。Core Data がない環境では従来の標準メッシュを使用します。
+
+[BakeRunner.cpp](Source/EvolvedBra/BakeRunner.cpp) は顔の形状、RigLogic の表情による頂点変位、Groom のカーブをローカルの `Saved/Rin.bin` に書き出します。標準の MetaHuman DNA でまばたき、呼吸、目元の力みを評価し、走行中はそれぞれ異なる時間変化で合成します。Creator で専用のフェイシャルリグを生成済みならその DNA を優先します。通常の起動ではクラウドへの送信や認証を行いません。
+
+髪は公式の `Hair_S_LowPonytail` のカーブを間引き、地肌を覆う形状と細い帯状のメッシュで描画します。毛先の揺れは走行の位相から計算します。UE の Groom コンポーネントによる物理シミュレーション、髪の衝突、表情の全ブレンドシェイプのライブ評価には対応していません。髪型はこの Groom 専用です。
+
+元の Creator アセットとキャッシュは Git 管理対象外です。エディタ専用データに依存するため、全身表示には Windows の UnrealEditor が必要です。
 
 腕振り、脚、骨盤、頭部の動きは [Runner.h](Source/EvolvedBra/Runner.h) で運動周期に合わせて生成します。走行・歩行の接地中は、足首の目標位置と脚の長さから膝を曲げます。これらは比較のための表示用の動きです。腕と衣装の衝突や地面反力は FEM に入力していません。
 

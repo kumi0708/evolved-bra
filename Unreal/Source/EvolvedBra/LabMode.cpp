@@ -217,7 +217,7 @@ struct FPanel {
         UE_LOG(LogTemp,Display,TEXT("Native mesh %s: %d vertices %d triangles"),*Suffix,N,Indices.Num()/3);
         return true;
     }
-    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side,float Gait,int Move){
+    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side,float Gait,float Seconds,int Move){
         bool Live=Run&&Run->Points.Num()==Offset.Num();
         int N=Body.Base.Num();
         float Frame=Phase*Chest.Num()+Chest.Num()-1;
@@ -299,7 +299,7 @@ struct FPanel {
         bool Full=!Runner.Bind.IsEmpty();
         float Framing=41.f-40.f*FMath::SmoothStep(.355f,.76f,Zoom);
         if(Full){
-            Runner.Pose(Mesh,Rotation,Framing,Gait,Move,Fixed?FQuat4f::Identity:Q,Fixed?FVector3f::ZeroVector:P*100,Design==0||Analysis);
+            Runner.Pose(Mesh,Rotation,Framing,Gait,Seconds,Move,Fixed?FQuat4f::Identity:Q,Fixed?FVector3f::ZeroVector:P*100,Design==0||Analysis);
             for(int j=0;j<N;j++){
                 auto& v=Local[j];
                 if(Body.Arm[j]){
@@ -350,6 +350,7 @@ struct FLabView {
     FPanel Panels[2];
     ACameraActor* Camera=nullptr;
     int Move=0;
+    int32 CompletedCycles=0;
     float Phase=0,Speed=.25f,Yaw=-23,Pitch=0,Zoom=.338f,LastX=0,LastY=0;
     bool Play=true,Fixed=false,Heat=false,Live=false,Ready=false,Dragging=false,Seeking=false;
     void Reload(){
@@ -406,6 +407,7 @@ struct FLabView {
     }
 
     void SetMode(int Which){
+        CompletedCycles=0;
         if(Which==3)Which=2;
         Samples.Reset();
         Gpu.Reset();
@@ -639,18 +641,19 @@ void ALabHUD::DrawHUD(){
         return;
     }
     if(L.Verification.IsValid()&&L.Verification.IsReady())FPlatformMisc::RequestExit(false);
-    // Deterministic 50 Hz capture: one 720 ms stride at each camera angle.
+    // The portrait is held over several strides to capture a full breath and blink.
     // Explicit phase sampling makes the recording independent of render load.
     if(FParse::Param(FCommandLine::Get(),TEXT("RunnerClip"))&&L.Mode==0){
         static int32 Frame=-12;
-        if(Frame>=108){FPlatformMisc::RequestExit(false);return;}
+        if(Frame>288){FPlatformMisc::RequestExit(false);return;}
         L.Play=false;
         L.Speed=1;
-        int Shot=FMath::Max(0,Frame)/36;
+        L.CompletedCycles=FMath::Max(0,Frame)/36;
+        int Shot=L.CompletedCycles==0?0:L.CompletedCycles==1?1:L.CompletedCycles<7?2:0;
         L.Phase=FMath::Max(0,Frame)%36/36.f;
         L.Yaw=Shot==2?-12.f:Shot==1?83.f:-28.f;
-        L.Zoom=Shot==2?.705f:.338f;
-        if(Frame>=0)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Gait%03d.png"),Frame),false,false);
+        L.Zoom=Shot==2?.695f:.338f;
+        if(Frame>0)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Rin%03d.png"),Frame-1),false,false);
         ++Frame;
     }
     // Reproducible replay poses for checking the contact, flight and portrait views.
@@ -735,7 +738,9 @@ void ALabHUD::DrawHUD(){
         if(L.Seeking){L.Phase=FMath::Clamp((X-710)/(W-975),0.f,1.f);L.Play=false;}
         else if(L.Play){
             float Duration=L.Mode==3?L.Samples.Last().Step*.00004f:L.Panels[0].Stats[0];
-            L.Phase=FMath::Fmod(L.Phase+GetWorld()->GetDeltaSeconds()*L.Speed/Duration,1.f);
+            float Next=L.Phase+GetWorld()->GetDeltaSeconds()*L.Speed/Duration;
+            L.CompletedCycles+=FMath::FloorToInt(Next);
+            L.Phase=FMath::Frac(Next);
         }
         if(L.Mode==3)L.Replay();
         Box(710,H-39,W-975,5,Muted);Box(710,H-39,(W-975)*L.Phase,5,Accent);
@@ -763,7 +768,7 @@ void ALabHUD::DrawHUD(){
         float Gait=L.Phase;
         if(L.Mode==2)Gait=float(L.Frame.Step)/FMath::Max(1,L.Motion.Num()-1);
         if(L.Mode==1&&Panel.Run)Gait=Panel.Run->Steps*.00004f/Panel.Stats[0];
-        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1,Gait,L.Move);
+        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1,Gait,(L.CompletedCycles+Gait)*Panel.Stats[0],L.Move);
         float A=W*(i+.5f)/2;
         const auto& S=Panel.Stats;
         FString Line;
