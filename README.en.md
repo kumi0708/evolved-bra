@@ -148,6 +148,15 @@ Design #344 scored highest. For the published comparison, [pick.py](pick.py) pre
 
 [Running clip](Unreal/Runner.mp4) · [Build and verification notes in Japanese](Unreal/README.md) · [Compute shader](Unreal/Shaders/LabFem.usf)
 
+**Social clips (15.12 seconds, 50 fps, silent)**
+
+| Comparison | Vertical 9:16 | Wide 16:9 | Cover |
+|---|---|---|---|
+| Revised · Regular Standard at 310 mL vs. Sports Evolved at 770 mL | [MP4](docs/social/EvolvedBra-310vs770-Vertical.mp4) | [MP4](docs/social/EvolvedBra-310vs770-Wide.mp4) | [JPEG](docs/social/Cover-310vs770.jpg) |
+| Original · Sports Standard vs. Sports Evolved, both at 770 mL | [MP4](docs/social/EvolvedBra-UE5-Vertical.mp4) | [MP4](docs/social/EvolvedBra-UE5-Wide.mp4) | [JPEG](docs/social/Cover.jpg) |
+
+Both clips replay simulated running. Sway changes are relative to the unsupported reference for each size. Use the original clip to compare patterns at a fixed size.
+
 With the Python environment ready, install the UE 5.9 C++ toolchain on Windows. Run `Unreal\Start.cmd` or specify the engine directory with `.\Unreal\Launch.ps1 -Engine 'D:\Epic Games\UE_5.9'`. On first launch [prepare.py](Unreal/prepare.py) uses Warp to generate the dressed initial states. The C++ viewer supports three sizes (310, 515 and 770 mL) and five garment conditions, including the unsupported reference.
 
 | Stage | Work per simulation step |

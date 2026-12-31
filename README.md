@@ -208,6 +208,15 @@ flowchart LR
 
 [走行動画](Unreal/Runner.mp4) ・ [ビルドと検証](Unreal/README.md) ・ [Compute Shader](Unreal/Shaders/LabFem.usf)
 
+**SNS向け動画（15.12秒・50 fps・無音）**
+
+| 比較条件 | 縦動画 9:16 | 横動画 16:9 | サムネイル |
+|---|---|---|---|
+| 修正版　普通のブラ Standard 310 mL とスポブラ Evolved 770 mL | [MP4](docs/social/EvolvedBra-310vs770-Vertical.mp4) | [MP4](docs/social/EvolvedBra-310vs770-Wide.mp4) | [JPEG](docs/social/Cover-310vs770.jpg) |
+| 初版　スポブラ Standard と Evolved（ともに 770 mL） | [MP4](docs/social/EvolvedBra-UE5-Vertical.mp4) | [MP4](docs/social/EvolvedBra-UE5-Wide.mp4) | [JPEG](docs/social/Cover.jpg) |
+
+どちらも走行の計算結果を再生しています。揺れの基準は各サイズの未着用時です。型だけの違いを見るには、サイズをそろえた初版を選んでください。
+
 Windows で Python 環境と UE 5.9 の C++ 開発環境を用意し、`Unreal\Start.cmd` を実行します。初回は [prepare.py](Unreal/prepare.py) が Warp で着用状態を作ります。UE 版は 310・515・770 mL の 3 サイズと 5 条件に対応し、胸部と衣装を C++ で描画します。
 
 | 計算段階 | 1 ステップで行う処理 |
