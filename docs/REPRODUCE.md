@@ -92,3 +92,5 @@ python -X utf8 export.py --size l --moves walk up down fast jump
 - 表8の未学習条件は `python validate.py sports hold` と `python validate.py regular hold` で別々に計算します。表5〜7とは体と運動の重みが異なります。
 - 生地を一部だけ入れ替える比較には `python compare_fabrics.py`、帯の移動には `python band_slip.py 30` が使えます。後者の既定の比較対象には記事の図11で使った同じきつさの均一型は含まれません。
 - 実測との差や仮定は [結果と限界](RESULTS.md)、[材料・動作パラメータ](PARAMETERS.md)、[文献](REFERENCES.md) にあります。
+
+ジャンプのピークを残すため、F・GのジャンプとH〜Jの標準走行以外の5運動では60コマをすべて保存します。再生時は各データの `frames` から同じ位相を求めます。

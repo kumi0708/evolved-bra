@@ -86,7 +86,7 @@ flowchart LR
 3. **Sway.** [multi.measure_lr](multi.py) filters each torso-relative tip trajectory in frequency space with gain `1 / (1 + (f / 10 Hz)^4)`. The three peak-to-peak ranges in mm form a vector on each side. Divide its length by the corresponding unsupported length. The mean of one minus these ratios, in percent, is `sway`. The viewer shows a reduction with a minus sign.
 4. **Root load.** Each side uses the largest skin tension across upper, lower, inner and outer sectors. Normalize by the corresponding unsupported maximum. The load ratio weights the mean side ratio and the worse side equally. The exported reduction is `100 × (1 − ratio)`.
 5. **Tightness.** [score.py](score.py) averages normalized torso, side and shoulder pressures raised to the power 1.5. It adds twice the shoulder pressure excess above 4 kPa. The viewer uses a shared B Standard sports reference. This index is a design heuristic.
-6. **Playback.** [export.py](export.py) retains 30 frames of skin, fabric and straps. A binary file contains unsigned 16-bit coordinates, decoded as `−0.35 + value × 0.7 / 65535` meters. The matching JSON supplies torso motion, connectivity, material values and metrics. [viewer.js](web/viewer.js) interpolates time between frames.
+6. **Playback.** [export.py](export.py) retains 60 frames for F–G jumps and all H–J activities except the standard run. Other exports retain 30 frames per cycle. Each frame contains skin, fabric and straps. A binary file contains unsigned 16-bit coordinates, decoded as `−0.35 + value × 0.7 / 65535` meters. The matching JSON supplies torso motion, connectivity, material values and metrics. [viewer.js](web/viewer.js) interpolates time between frames.
 
 ## Reproduce and extend
 
