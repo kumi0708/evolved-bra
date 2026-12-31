@@ -144,6 +144,8 @@ Design #344 scored highest. For the published comparison, [pick.py](pick.py) pre
 
 ## Native chest comparison in Unreal Engine 5
 
+[Full-body running clip (MP4, 7.86 s)](docs/social/Runner-FullBody.mp4) shows an earlier full-body view with both sports designs at 770 mL.
+
 [![Two garment meshes in the UE5 chest viewer](Unreal/Studio.png)](Unreal/Runner.mp4)
 
 [Running clip](Unreal/Runner.mp4) · [Build and verification notes in Japanese](Unreal/README.md) · [Compute shader](Unreal/Shaders/LabFem.usf)

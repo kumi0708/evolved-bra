@@ -204,6 +204,8 @@ flowchart LR
 
 ## UE5 で胸部を比較する
 
+[全身表示の走行記録（MP4、7.86秒）](docs/social/Runner-FullBody.mp4)　旧版の全身表示で、左右とも770 mLのスポブラを比較した映像です。
+
 [![UE5 の胸部比較画面](Unreal/Studio.png)](Unreal/Runner.mp4)
 
 [走行動画](Unreal/Runner.mp4) ・ [ビルドと検証](Unreal/README.md) ・ [Compute Shader](Unreal/Shaders/LabFem.usf)
