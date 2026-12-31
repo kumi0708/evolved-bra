@@ -11,26 +11,6 @@ if (!(Test-Path "$PSScriptRoot/Meshes/portrait.mesh") -or
 if ($LASTEXITCODE) { throw "Build failed ($LASTEXITCODE)" }
 if ($BuildOnly) { return }
 
-# Build a local cache only when Creator Core Data is installed. Never sign in
-# or send character data to Epic as part of normal startup.
-$creator = "$Engine/Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Optional"
-$rin = "$PSScriptRoot/Content/RunnerCreator/MH_Rin.uasset"
-$cache = "$PSScriptRoot/Saved/Rin.bin"
-if ((Test-Path "$creator/Presets/Aoi.uasset") -and
-    (Test-Path "$creator/Grooms/Bindings/Hair/WI_Hair_S_LowPonytail.uasset")) {
-    foreach ($stage in 'CreateRunner','BakeRunner') {
-        if ($stage -eq 'CreateRunner' -and (Test-Path $rin)) { continue }
-        if ($stage -eq 'BakeRunner' -and (Test-Path $cache) -and
-            (Get-Item $cache).LastWriteTimeUtc -gt (Get-Item $rin).LastWriteTimeUtc -and
-            (Get-Item $cache).LastWriteTimeUtc -gt (Get-Item "$PSScriptRoot/Source/EvolvedBra/BakeRunner.cpp").LastWriteTimeUtc) { continue }
-        $script = "$PSScriptRoot/$stage.py"
-        $process = Start-Process "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" -ArgumentList "`"$project`" -run=pythonscript -script=`"$script`" -nullrhi -nop4 -unattended -nosound -log=$stage.log" -WindowStyle Hidden -PassThru
-        $process.WaitForExit()
-        if ($process.ExitCode) { throw "MetaHuman stage $stage failed. See Saved/Logs/$stage.log" }
-    }
-} else {
-    Write-Warning "Creator Core Data missing. Using the available local character or template."
-}
 $models = foreach ($size in 's','m','l') {
     foreach ($type in 'none','sports_standard','sports_evolved','regular_standard','regular_evolved') {
         "$size-$type"

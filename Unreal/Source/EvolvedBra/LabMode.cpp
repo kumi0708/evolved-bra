@@ -17,7 +17,6 @@
 #include "UnrealClient.h"
 #include "FemCheck.h"
 #include "Nonlinear.h"
-#include "Runner.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,EvolvedBra,"EvolvedBra");
 
@@ -118,7 +117,6 @@ struct FNativeRun {
     }
 };
 struct FPanel {
-    FRunner Runner;
     TArray<int32> Bins[64];
     int32 Design=1,Size=0;
     UProceduralMeshComponent* Mesh=nullptr;
@@ -130,44 +128,7 @@ struct FPanel {
     TArray<FVector> Vertices,Normals;
     TArray<FColor> Colors,Heat;
     TArray<FVector2D> RestUV,Detail;
-    TArray<float> Border,Occlusion;
-    TArray<int32> Heads,Next;
-    TArray<FVector> Smooth;
-    // 16 mm buckets. Wrapped addresses only add candidates, never false shadows.
-    static int Cell(FIntVector P){return (P.X&31)+32*(P.Y&31)+1024*(P.Z&31);}
-    static FIntVector Bucket(FVector3f P){
-        return FIntVector(FMath::FloorToInt(P.X*62.5f),FMath::FloorToInt(P.Y*62.5f),FMath::FloorToInt(P.Z*62.5f));
-    }
-    void ShadeBody(int SkinCount){
-        // Resolve the distance to garment edges each frame in body coordinates.
-        Heads.Init(-1,32768);
-        Next.SetNumUninitialized(Local.Num());
-        Occlusion.Init(0.f,SkinCount);
-        for(int i=0;i<SkinCount;i++){
-            int& Head=Heads[Cell(Bucket(Local[i]))];
-            Next[i]=Head;Head=i;
-        }
-        for(int j=SkinCount;j<Local.Num();j++){
-            if(Border[j]!=0)continue;
-            FVector3f Center=Local[j]-FVector3f(.002f,.004f,0);
-            FIntVector B=Bucket(Center);
-            for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++){
-                int k=Heads[Cell(B+FIntVector(x,y,z))];
-                for(;k>=0;k=Next[k]){
-                    float d=FVector3f::DistSquared(Local[k],Center);
-                    Occlusion[k]=FMath::Max(Occlusion[k],1.f-d/.000256f);
-                }
-            }
-        }
-        // Smooth only shading normals, retaining all simulated positions.
-        Smooth.Init(FVector::ZeroVector,SkinCount);
-        for(int i=0;i<Indices.Num()-Cloth.Num();i+=3){
-            int a=Indices[i],b=Indices[i+1],c=Indices[i+2];
-            FVector sum=Normals[a]+Normals[b]+Normals[c];
-            Smooth[a]+=sum;Smooth[b]+=sum;Smooth[c]+=sum;
-        }
-        for(int i=0;i<SkinCount;i++)Normals[i]=Normals[i]*6.+Smooth[i];
-    }
+    TArray<float> Border;
     TUniquePtr<FNativeRun> Run;
     TArray<FVector3f> GpuPoints;
     FChest GpuChest{};
@@ -217,7 +178,7 @@ struct FPanel {
         UE_LOG(LogTemp,Display,TEXT("Native mesh %s: %d vertices %d triangles"),*Suffix,N,Indices.Num()/3);
         return true;
     }
-    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side,float Gait,float Seconds,int Move){
+    void Update(const FBodyData& Body,float Phase,bool Fixed,bool Analysis,FRotator ViewAngle,float Zoom,float Width,float Side){
         bool Live=Run&&Run->Points.Num()==Offset.Num();
         int N=Body.Base.Num();
         float Frame=Phase*Chest.Num()+Chest.Num()-1;
@@ -296,24 +257,24 @@ struct FPanel {
                 v.Z+=.0045f*FMath::SmoothStep(.02f,.052f,v.Y)*(1-FMath::SmoothStep(.09f,.14f,v.Y));
         }
         auto Rotation=ViewAngle.Quaternion();
-        bool Full=!Runner.Bind.IsEmpty();
-        float Framing=41.f-40.f*FMath::SmoothStep(.355f,.76f,Zoom);
-        if(Full){
-            Runner.Pose(Mesh,Rotation,Framing,Gait,Seconds,Move,Fixed?FQuat4f::Identity:Q,Fixed?FVector3f::ZeroVector:P*100,Design==0||Analysis);
-            for(int j=0;j<N;j++){
-                auto& v=Local[j];
-                if(Body.Arm[j]){
-                    v=Runner.ShoulderPatch(v);
-                }else if(v.Y<-.172f){
-                    float t=FMath::SmoothStep(-.27f,-.172f,v.Y);
-                    v.X*=t;v.Z*=t;v.Y=FMath::Max(v.Y,-.257f);
-                }
+        // Trim only the display shell. Keep FEM nodes and garment topology intact.
+        for(int j=0;j<N;j++){
+            auto& v=Local[j];
+            if(Body.Arm[j]){
+                float t=FMath::SmoothStep(.018f,.071f,v.Y);
+                v=FMath::Lerp(FVector3f(FMath::Sign(v.X)*.155f,.055f,0),v,t);
             }
+            // Keep the support under the straps and flatten the outer shoulder.
+            float edge=FMath::Max(0.f,FMath::Abs(v.X)-.145f);
+            v.X-=FMath::Sign(v.X)*edge*.81f;
+            float scale=FMath::SmoothStep(-.18f,-.146f,v.Y);
+            v.X*=scale;v.Z*=scale;
+            v.Y=FMath::Max(v.Y,-.153f);
         }
         for(int i=0;i<Local.Num();i++){
             auto V=Local[i];
             if(!Fixed)V=Q.RotateVector(V)+P;
-            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y+(Full?Framing*.01f:.068f))*100);
+            Vertices[i]=Rotation.RotateVector(FVector(-V.Z,V.X,V.Y-.035f)*100);
             Normals[i]=FVector::ZeroVector;
         }
         for(int i=0;i<Indices.Num();i+=3){
@@ -321,8 +282,6 @@ struct FPanel {
             FVector Normal=(Vertices[V]-Vertices[U])^(Vertices[Z]-Vertices[U]);
             Normals[U]+=Normal; Normals[V]+=Normal; Normals[Z]+=Normal;
         }
-        const bool Worn=Design!=0 && !Cloth.IsEmpty() && !Analysis;
-        if(Worn)ShadeBody(N+4125);
         const FColor Fabric=Design%2?FColor(52,26,152):FColor(4,88,85);
         for(int i=0;i<Vertices.Num();i++){
             Normals[i]=Normals[i].GetSafeNormal();
@@ -331,8 +290,7 @@ struct FPanel {
                 RestUV[i]=FVector2D(Local[i].X,Local[i].Y);
                 Detail[i].X=Local[i].Z;
             }
-            // UV1.y: fabric [0,1], covered outfit's body [1.6,1.9], mannequin 2, analysis 3.
-            Detail[i].Y=Analysis?3.f:!Skin?Border[i]:Worn?1.6f+.3f*Occlusion[i]:2.f;
+            Detail[i].Y=Analysis?3.f:Skin?2.f:Border[i];
             Colors[i]=Analysis?(Skin?FColor(36,48,64):Heat[i]):Skin?FColor(81,94,110):Fabric;
         }
         Mesh->SetWorldLocation(FVector(0,Width*Side*.25f,0));
@@ -350,8 +308,7 @@ struct FLabView {
     FPanel Panels[2];
     ACameraActor* Camera=nullptr;
     int Move=0;
-    int32 CompletedCycles=0;
-    float Phase=0,Speed=.25f,Yaw=-23,Pitch=0,Zoom=.338f,LastX=0,LastY=0;
+    float Phase=0,Speed=.25f,Yaw=-23,Pitch=0,Zoom=1.36f,LastX=0,LastY=0;
     bool Play=true,Fixed=false,Heat=false,Live=false,Ready=false,Dragging=false,Seeking=false;
     void Reload(){
         Live=false;
@@ -407,7 +364,6 @@ struct FLabView {
     }
 
     void SetMode(int Which){
-        CompletedCycles=0;
         if(Which==3)Which=2;
         Samples.Reset();
         Gpu.Reset();
@@ -596,8 +552,6 @@ void ALabHUD::BeginPlay(){
         Panel.Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Panel.Mesh->RegisterComponent();
         Panel.Mesh->SetMaterial(0,Material);
-        Panel.Mesh->SetMaterial(1,Material);
-        if(!Panel.Runner.Init())L.Zoom=1.6f;
     }
     L.Reload();
     if(FParse::Param(FCommandLine::Get(),TEXT("VerifyFem"))){
@@ -641,22 +595,19 @@ void ALabHUD::DrawHUD(){
         return;
     }
     if(L.Verification.IsValid()&&L.Verification.IsReady())FPlatformMisc::RequestExit(false);
-    // The portrait is held over several strides to capture a full breath and blink.
     // Explicit phase sampling makes the recording independent of render load.
     if(FParse::Param(FCommandLine::Get(),TEXT("RunnerClip"))&&L.Mode==0){
         static int32 Frame=-12;
         if(Frame>288){FPlatformMisc::RequestExit(false);return;}
         L.Play=false;
         L.Speed=1;
-        L.CompletedCycles=FMath::Max(0,Frame)/36;
-        int Shot=L.CompletedCycles==0?0:L.CompletedCycles==1?1:L.CompletedCycles<7?2:0;
         L.Phase=FMath::Max(0,Frame)%36/36.f;
-        L.Yaw=Shot==2?-12.f:Shot==1?83.f:-28.f;
-        L.Zoom=Shot==2?.695f:.338f;
+        L.Yaw=-18.f+75.f*FMath::Sin(Frame*2.f*PI/288.f);
+        L.Zoom=1.36f;
         if(Frame>0)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Rin%03d.png"),Frame-1),false,false);
         ++Frame;
     }
-    // Reproducible replay poses for checking the contact, flight and portrait views.
+    // Reproducible replay poses for checking the chest views.
     if(FParse::Param(FCommandLine::Get(),TEXT("RunnerShots"))&&L.Mode==0){
         static int32 TestFrame=0;
         L.Play=false;
@@ -664,7 +615,7 @@ void ALabHUD::DrawHUD(){
         if(Index>=5){FPlatformMisc::RequestExit(false);return;}
         L.Phase=Index==4?.16f:.03f+.17f*Index;
         L.Yaw=Index==4?-9:Index==3?85:-26;
-        L.Zoom=Index==4?.73f:.338f;
+        L.Zoom=Index==4?1.8f:1.36f;
         if(TestFrame%16==13)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Runner%d.png"),Index),false,false);
         ++TestFrame;
     }
@@ -696,9 +647,9 @@ void ALabHUD::DrawHUD(){
     };
     Box(0,64,W,61,FLinearColor(.009f,.017f,.029f));
     Box(0,0,W,64,Ink);Box(W/2-1,64,2,H-138,Ink);
-    Text(TEXT("evolved"),25,14,White,1.85f); Text(TEXT("bra"),134,14,Accent,1.85f);
-    if(Button(TEXT("全身"),221,13,92,L.Zoom<.5f))L.Zoom=.338f;
-    if(Button(TEXT("上半身"),322,13,105,L.Zoom>=.5f))L.Zoom=.73f;
+    Text(TEXT("evolved"),25,14,White,1.64f); Text(TEXT("bra"),134,14,Accent,1.64f);
+    if(Button(TEXT("胸部"),221,13,92,L.Zoom<1.5f))L.Zoom=1.36f;
+    if(Button(TEXT("拡大"),322,13,105,L.Zoom>=1.5f))L.Zoom=1.64f;
     if(Button(TEXT("硬さ解析"),W-428,13,118,L.Heat))L.Heat=!L.Heat;
     if(Button(TEXT("胴を固定"),W-297,13,118,L.Fixed))L.Fixed=!L.Fixed;
     if(Button(L.Mode==3?TEXT("GPU 再計算"):TEXT("GPU FEM"),W-826,13,124,L.Mode==2))L.SetMode(2);
@@ -733,13 +684,12 @@ void ALabHUD::DrawHUD(){
     if(!Held){L.Dragging=false;L.Seeking=false;}
     if(L.Dragging&&!Press){L.Yaw+=(X-L.LastX)*.45f;L.Pitch=FMath::Clamp(L.Pitch+(Y-L.LastY)*.35f,-70.f,70.f);}
     L.LastX=X;L.LastY=Y;
-    L.Zoom=FMath::Clamp(L.Zoom+PlayerOwner->GetInputAnalogKeyState(EKeys::MouseWheelAxis)*.055f,.22f,2.4f);
+    L.Zoom=FMath::Clamp(L.Zoom+PlayerOwner->GetInputAnalogKeyState(EKeys::MouseWheelAxis)*.055f,.65f,2.f);
     if(!L.Live){
         if(L.Seeking){L.Phase=FMath::Clamp((X-710)/(W-975),0.f,1.f);L.Play=false;}
         else if(L.Play){
             float Duration=L.Mode==3?L.Samples.Last().Step*.00004f:L.Panels[0].Stats[0];
             float Next=L.Phase+GetWorld()->GetDeltaSeconds()*L.Speed/Duration;
-            L.CompletedCycles+=FMath::FloorToInt(Next);
             L.Phase=FMath::Frac(Next);
         }
         if(L.Mode==3)L.Replay();
@@ -765,10 +715,7 @@ void ALabHUD::DrawHUD(){
     }
     for(int i=0;i<2;i++){
         auto& Panel=L.Panels[i];
-        float Gait=L.Phase;
-        if(L.Mode==2)Gait=float(L.Frame.Step)/FMath::Max(1,L.Motion.Num()-1);
-        if(L.Mode==1&&Panel.Run)Gait=Panel.Run->Steps*.00004f/Panel.Stats[0];
-        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1,Gait,(L.CompletedCycles+Gait)*Panel.Stats[0],L.Move);
+        Panel.Update(L.Body,L.Phase,L.Fixed,L.Heat,FRotator(L.Pitch,L.Yaw,0),L.Zoom*FMath::Min(1.02f,Width*H/W*.0094f),Width,i?1:-1);
         float A=W*(i+.5f)/2;
         const auto& S=Panel.Stats;
         FString Line;
