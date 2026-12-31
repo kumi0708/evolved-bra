@@ -6,7 +6,7 @@
 
 [![スポブラの標準型と探索型を並べた比較画面](docs/images/viewer.png)](https://kumi0708.github.io/evolved-bra/)
 
-**[Three.js の比較ビューアを開く](https://kumi0708.github.io/evolved-bra/)**
+**[Three.js の比較ビューアを開く](https://kumi0708.github.io/evolved-bra/)** ・ [UE5 の胸部比較](Unreal/README.md) ・ [走行動画](Unreal/Runner.mp4)
 
 **原記事**　Yu-muimi（2026年12月29日）[「揺れの抑制と低い締め付けを両立するブラ設計の探索」](https://yu.muimiapps.com/writing/evolved-bra)
 
@@ -47,6 +47,19 @@ C〜JではBの付け根の幅を保ち、胸囲差に合わせて前方への�
 
 「硬さ解析」と「背面」を選ぶと、肩ひもから背中の帯までの生地の配置を比較できます。水色から赤へ向かうほど材料の弾性率（MPa）が高くなります。肩の接触圧（kPa）は下の表で確認してください。
 
+### 生地のどこが硬いか
+
+![走行データの四辺形要素を弾性率で色分けした図](docs/images/fabric-panels.svg)
+
+770 mL の走行データの先頭コマを使い、左右とも同じ角度から布だけを描きました。各面の色は設計時に割り当てた弾性率（MPa）です。Standard は全 1,848 面が 1.676 MPa、Evolved は 0.205〜3.102 MPa の 6 種類を使い分けています。肩ひもは別の要素なので省いています。接触圧は着用後の変形にも依存します。
+
+| 770 mL・走行のみ | 揺れの変化 | 付け根の負荷の変化 | きつさ | 肩の圧力 |
+|---|---:|---:|---:|---:|
+| [Standard](web/data/moves/sports_standard-run.json) | −55.8% | −73.2% | 1.00 | 2.66 kPa |
+| [Evolved](web/data/moves/sports_evolved-run.json) | −57.4% | −69.9% | 0.49 | 1.77 kPa |
+
+走行だけを見ると、Evolved のほうが揺れを抑え、立位の圧力も低くなります。一方、付け根の負荷をより抑えたのは Standard です。運動を平均するとこの順位が変わります。
+
 ## 結果（原記事のB相当・6運動平均）
 
 ![5つの型の結果](docs/images/results.png)
@@ -77,15 +90,15 @@ GPU がなくても、同梱した「走る」の立体を見ることと、`tes
 
 ## 使い方
 
-```
+```powershell
 git clone https://github.com/kumi0708/evolved-bra.git
 cd evolved-bra
 python -m venv .venv
-.venv\Scripts\activate          （Linux は source .venv/bin/activate）
-pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-確かめたのは Windows 11 だけです。Linux では試していません。
+Windows 11 で確認しています。Linux で仮想環境を有効にする場合は `source .venv/bin/activate` を使います。Linux での動作は未確認です。
 
 ### 立体で見る
 
@@ -175,13 +188,36 @@ flowchart LR
 
 ### 設計の探索
 
-スポブラは53変数、普通のブラは34変数で型を表します。次の手順で探索します。
+スポブラは53変数、普通のブラは34変数で型を表します。
 
-1. 胸を脂肪・乳腺・皮膚・靱帯・筋肉に分け、有限要素法で動きを計算する
-2. ブラを着せる。体には貼り付けず、押し合う力と摩擦だけで支える
-3. 運動の動きを胴に与え、揺れ、付け根の負荷、体を押す圧力を測る
-4. 点 ＝ 揺れと付け根の負荷の減り方 − 15 × きつさ − 30 × 硬い生地の量。重みは作者の決めごと
-5. 点の良い型を混ぜて次の候補を 600 案作り、ガウス過程の予想で 12 案に絞って計算する
+![スポブラ探索の評価点とそれまでの最高点](docs/images/search-history.svg)
+
+横軸は設計 ID、縦軸は評価点です。[スポブラのログ](logs/sports.jsonl) 380 件のうち、結果がある 377 件を紫の点、そこまでの最高点を緑の線で示します。生地の図とこの図は `python docs/build_figures.py` で再生成できます。
+
+[探索](evolve.py) は最初の 32 案を評価した後、世代ごとに 600 案から通常の重みで 5 案、重みを変えて 5 案、予測の不確かさを重視して 2 案を選びます。[採点](score.py) には減少率を正の百分率で入れます。
+
+```text
+評価点 = 0.7 × 揺れ減少率 + 0.3 × 付け根の負荷減少率 − 15 × きつさ − 30 × 硬い生地の量
+```
+
+最高点は #344 です。[比較用の選定](pick.py) では、探索条件で基準型より揺れ減少率が 1 ポイント以上大きく、負荷の減少率が同等以上で、きつさと肩の圧力が両方小さい候補を優先します。そのため Evolved は #306 です。
+
+## UE5 で胸部を比較する
+
+[![UE5 の胸部比較画面](Unreal/Studio.png)](Unreal/Runner.mp4)
+
+[走行動画](Unreal/Runner.mp4) ・ [ビルドと検証](Unreal/README.md) ・ [Compute Shader](Unreal/Shaders/LabFem.usf)
+
+Windows で Python 環境と UE 5.9 の C++ 開発環境を用意し、`Unreal\Start.cmd` を実行します。初回は [prepare.py](Unreal/prepare.py) が Warp で着用状態を作ります。UE 版は 310・515・770 mL の 3 サイズと 5 条件に対応し、胸部と衣装を C++ で描画します。
+
+| 計算段階 | 1 ステップで行う処理 |
+|---|---|
+| 接触候補 | 10 ステップごとに皮膚の空間ハッシュを更新。近傍 27 セルを 9 スレッドで分担 |
+| 組織 | 六面体ごとに 8 スレッドで 8 点積分。体積圧力、粘性、繊維張力を節点力に変換 |
+| 衣装と皮膚 | 四辺形膜、ばね、摩擦、肩ひもの滑り、背中との接触、自己接触の力を加算 |
+| 時間積分 | 自由節点は力を質量で割り重力を加えて速度を更新し、新しい速度で位置を更新。固定節点は胸郭に追従 |
+
+**計算速度と再生速度**　刻みは 40 µs なので実時間には毎秒 25,000 ステップ必要です。既存の RTX 2060・2 モデル同時描画の計測は毎秒 698 ステップ（実時間の約 2.8%）です。動画は記録再生です。GPU FEM では時間刻みを保ち、1 周計算後に等速で再生できます。確認には Unreal ディレクトリで `.\Launch.ps1 -VerifyGpu` を使います。開始 20 ステップの照合では長時間の軌跡まで保証できません。
 
 ## ファイル
 

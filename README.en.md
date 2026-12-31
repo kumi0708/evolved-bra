@@ -6,7 +6,7 @@ How does changing a bra pattern affect motion and pressure? This project simulat
 
 [![Standard and Evolved sports designs at the same running phase](docs/images/viewer.png)](https://kumi0708.github.io/evolved-bra/)
 
-**[Open the viewer](https://kumi0708.github.io/evolved-bra/)** · [Compare B and J](https://kumi0708.github.io/evolved-bra/?cup=J) · [Original article by Yu-muimi](https://yu.muimiapps.com/writing/evolved-bra) · [Upstream repository](https://github.com/Yu-muimi/evolved-bra)
+**[Open the viewer](https://kumi0708.github.io/evolved-bra/)** · [UE5 clip](Unreal/Runner.mp4) · [Compare B and J](https://kumi0708.github.io/evolved-bra/?cup=J) · [Original article by Yu-muimi](https://yu.muimiapps.com/writing/evolved-bra) · [Upstream repository](https://github.com/Yu-muimi/evolved-bra)
 
 ## Using the viewer
 
@@ -37,6 +37,19 @@ The 11 cup selections load FEM data directly. The other 127 slider positions ble
 ![Running results by cup with the same evolved sports pattern](docs/images/cups.svg)
 
 For Sports Evolved #306, the C simulation gives 54.9% less sway and 57.6% less root load, with a tightness index of 0.49 and shoulder pressure of 1.83 kPa. The J simulation gives 21.3% and 5.1% reductions, 0.66 tightness and 2.74 kPa. The baseline changes with size, so these percentages alone cannot tell you the absolute excursion in mm. Each size uses the same design parameters without retraining. Rebuild the figure with `python plot_cups.py` from the [C](web/data/c/moves/sports_evolved-run.json) through [J](web/data/j/moves/sports_evolved-run.json) exports.
+
+### Where is the fabric stiff?
+
+![Oblique view of the two fabric meshes colored by assigned modulus](docs/images/fabric-panels.svg)
+
+Both views use the first stored running frame at 770 mL. The colors show the assigned elastic modulus of each fabric panel element. All 1,848 Standard faces use 1.676 MPa. Evolved distributes six values from 0.205 to 3.102 MPa across the mesh. Straps are modeled separately and omitted here. Contact pressure also depends on deformation during wear.
+
+| Running at 770 mL | Sway change | Root load change | Tightness | Shoulder pressure |
+|---|---:|---:|---:|---:|
+| [Standard](web/data/moves/sports_standard-run.json) | −55.8% | −73.2% | 1.00 | 2.66 kPa |
+| [Evolved](web/data/moves/sports_evolved-run.json) | −57.4% | −69.9% | 0.49 | 1.77 kPa |
+
+In this run, Evolved reduced sway slightly more and had lower standing pressure. Standard reduced root load more. The root load ranking reverses when averaged over six activities.
 
 ## Original six-motion results
 
@@ -116,5 +129,34 @@ python validate.py sports hold
 ```
 
 Resume by repeating the search command. New runs go to `runs/`. Published history lives in `logs/`. Driver and GPU differences can change candidate ranking. [pick.py](pick.py) reproduces the article's design selection.
+
+![Search score by design ID and running maximum](docs/images/search-history.svg)
+
+Each purple dot represents one of the 377 scored entries in the [380-entry sports log](logs/sports.jsonl). The green line tracks the highest score so far. Regenerate both the fabric and search figures with `python docs/build_figures.py`.
+
+After 32 initial designs, [each generation](evolve.py) selects five proposals with the default weights, five with varied weights and two that favor uncertain predictions. The [score](score.py) uses positive reductions in percentage points.
+
+```text
+score = 0.7 × sway reduction + 0.3 × root load reduction − 15 × tightness − 30 × hard fabric fraction
+```
+
+Design #344 scored highest. For the published comparison, [pick.py](pick.py) prefers candidates that beat baseline sway reduction by at least one percentage point, match or improve root load reduction, and lower both tightness and shoulder pressure under the search conditions. This selects #306.
+
+## Native chest comparison in Unreal Engine 5
+
+[![Two garment meshes in the UE5 chest viewer](Unreal/Studio.png)](Unreal/Runner.mp4)
+
+[Running clip](Unreal/Runner.mp4) · [Build and verification notes in Japanese](Unreal/README.md) · [Compute shader](Unreal/Shaders/LabFem.usf)
+
+With the Python environment ready, install the UE 5.9 C++ toolchain on Windows. Run `Unreal\Start.cmd` or specify the engine directory with `.\Unreal\Launch.ps1 -Engine 'D:\Epic Games\UE_5.9'`. On first launch [prepare.py](Unreal/prepare.py) uses Warp to generate the dressed initial states. The C++ viewer supports three sizes (310, 515 and 770 mL) and five garment conditions, including the unsupported reference.
+
+| Stage | Work per simulation step |
+|---|---|
+| Contact candidates | Refresh the skin spatial hash every tenth step. Nine threads share the 27 neighboring cells. |
+| Tissue | Eight threads per hexahedron integrate eight Gauss points. Element pressure, viscosity and fiber tension contribute to nodal forces. |
+| Garment and skin | Accumulate forces from quadrilateral membranes, springs, friction, strap sliding, back contact and skin self-contact. |
+| Time integration | For each free node, update velocity from force divided by mass plus gravity, then update position with the new velocity. Prescribed nodes follow the torso. |
+
+**Physics throughput and playback speed.** A 40 µs step requires 25,000 steps per second for real time. The existing two-model RTX 2060 benchmark measured 698 steps per second, about 2.8% of real time. The clip uses recorded playback. GPU FEM keeps the fixed step and allows normal-speed replay after computing a cycle. Run `.\Launch.ps1 -VerifyGpu` from the Unreal directory to compare against Warp and benchmark locally. The initial 20-step check only tests short-term agreement.
 
 [Material parameters](docs/PARAMETERS.md) · [References](docs/REFERENCES.md) · [Research history](docs/HISTORY.md) · [Third-party notices](THIRD_PARTY.md) · [MIT license](LICENSE)
